@@ -1,19 +1,18 @@
-
 services:
   db:
     image: postgres:16
     container_name: cobs_db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: cobs
-      POSTGRES_USER: cobs_user
-      POSTGRES_PASSWORD: cobs_dev_password
+      POSTGRES_DB: ${DB_NAME:-cobs}
+      POSTGRES_USER: ${DB_USER:-cobs_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-cobs_dev_password}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     volumes:
       - cobs_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cobs_user -d cobs"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 5
