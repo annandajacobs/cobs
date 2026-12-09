@@ -1,25 +1,33 @@
 from rest_framework import generics
-from rest_framework.permissions import IsAuthenticated
 
+from . import selectors, services
 from .models import Account
 from .serializers import AccountSerializer
 
 
-class AccountListCreateView(generics.ListCreateAPIView):
+class AccountQuerysetMixin:
     serializer_class = AccountSerializer
-    permission_classes = [IsAuthenticated]
+    filterset_fields = ["is_active", "type"]
 
     def get_queryset(self):
-        return Account.objects.filter(user=self.request.user)
+        if getattr(self, "swagger_fake_view", False):  # geração do schema
+            return Account.objects.none()
+        return selectors.accounts_for(self.request.user).order_by("name")
+
+
+class AccountListCreateView(AccountQuerysetMixin, generics.ListCreateAPIView):
+    pagination_class = None
 
     def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
+        account = serializer.save(user=self.request.user)
+        # Recarrega para incluir os saldos calculados na resposta.
+        serializer.instance = self.get_queryset().get(pk=account.pk)
 
 
-class AccountDetailView(generics.RetrieveUpdateAPIView):
-    serializer_class = AccountSerializer
-    permission_classes = [IsAuthenticated]
+class AccountDetailView(AccountQuerysetMixin, generics.RetrieveUpdateDestroyAPIView):
+    def perform_update(self, serializer):
+        account = serializer.save()
+        serializer.instance = self.get_queryset().get(pk=account.pk)
 
-    def get_queryset(self):
-        return Account.objects.filter(user=self.request.user)
-
+    def perform_destroy(self, instance):
+        services.delete_account(account=instance)

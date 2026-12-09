@@ -1,32 +1,29 @@
 from rest_framework import generics
-from rest_framework.permissions import IsAuthenticated
 
+from . import selectors, services
+from .filters import TransactionFilter
 from .models import Transaction
 from .serializers import TransactionSerializer
 
 
-class TransactionListCreateView(generics.ListCreateAPIView):
+class TransactionQuerysetMixin:
     serializer_class = TransactionSerializer
-    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return(
-            Transaction.objects
-            .filter(user=self.request.user)
-            .select_related("account", "destination_account", "category")
-        )
+        if getattr(self, "swagger_fake_view", False):  # geração do schema
+            return Transaction.objects.none()
+        return selectors.transactions_for(self.request.user)
+
+
+class TransactionListCreateView(TransactionQuerysetMixin, generics.ListCreateAPIView):
+    filterset_class = TransactionFilter
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
 
 
-class TransactionDetailView(generics.RetrieveUpdateAPIView):
-    serializer_class = TransactionSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        return(
-            Transaction.objects
-            .filter(user=self.request.user)
-            .select_related("account", "destination_account", "category")
-        )
+class TransactionDetailView(
+    TransactionQuerysetMixin, generics.RetrieveUpdateDestroyAPIView
+):
+    def perform_destroy(self, instance):
+        services.delete_transaction(transaction=instance)

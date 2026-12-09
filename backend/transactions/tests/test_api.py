@@ -1,7 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
-
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -9,53 +8,39 @@ from accounts.models import Account
 from categories.models import Category
 from transactions.models import Transaction
 
-
 User = get_user_model()
 
 
 class TransactionAPITests(APITestCase):
-
     def setUp(self):
         self.user = User.objects.create_user(
-            username="annanda",
-            email="annanda@example.com",
-            password="senha123"
+            username="annanda", email="annanda@example.com", password="senha123"
         )
 
         self.other_user = User.objects.create_user(
-            username="outro_usuario",
-            email="outro@example.com",
-            password="senha123"
+            username="outro_usuario", email="outro@example.com", password="senha123"
         )
 
         self.account = Account.objects.create(
-            user=self.user,
-            name="Conta corrente",
-            type=Account.Type.CHECKING
+            user=self.user, name="Conta corrente", type=Account.Type.CHECKING
         )
 
         self.destination_account = Account.objects.create(
-            user=self.user,
-            name="Poupança",
-            type=Account.Type.SAVINGS
+            user=self.user, name="Poupança", type=Account.Type.SAVINGS
         )
 
         self.other_account = Account.objects.create(
             user=self.other_user,
             name="Conta de outro usuário",
-            type=Account.Type.CHECKING
+            type=Account.Type.CHECKING,
         )
 
         self.income_category = Category.objects.create(
-            user=self.user,
-            name="Salário",
-            type=Category.Type.INCOME
+            user=self.user, name="Salário", type=Category.Type.INCOME
         )
 
         self.expense_category = Category.objects.create(
-            user=self.user,
-            name="Alimetação",
-            type=Category.Type.EXPENSE
+            user=self.user, name="Alimetação", type=Category.Type.EXPENSE
         )
 
         self.client.force_authenticate(user=self.user)
@@ -72,14 +57,10 @@ class TransactionAPITests(APITestCase):
             "description": "salário",
             "amount": "300.00",
             "transaction_date": timezone.now().isoformat(),
-            "status": "paid"
+            "status": "paid",
         }
 
-        response = self.client.post(
-            self.list_url,
-            data,
-            format="json"
-        )
+        response = self.client.post(self.list_url, data, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Transaction.objects.count(), 1)
@@ -94,14 +75,10 @@ class TransactionAPITests(APITestCase):
             "description": "Compra para supermercado",
             "amount": "150.00",
             "transaction_date": timezone.now().isoformat(),
-            "status": "paid"
+            "status": "paid",
         }
 
-        response = self.client.post(
-            self.list_url,
-            data,
-            format="json"
-        )
+        response = self.client.post(self.list_url, data, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(Transaction.objects.count(), 0)
@@ -115,14 +92,10 @@ class TransactionAPITests(APITestCase):
             "description": "Transferência",
             "amount": "500.00",
             "transaction_date": timezone.now().isoformat(),
-            "status": "paid"
+            "status": "paid",
         }
 
-        response = self.client.post(
-            self.list_url,
-            data,
-            format="json"
-        )
+        response = self.client.post(self.list_url, data, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(Transaction.objects.count(), 0)
@@ -137,14 +110,10 @@ class TransactionAPITests(APITestCase):
             "description": "Transferência para poupança",
             "amount": "500.00",
             "transaction_date": timezone.now().isoformat(),
-            "status": "paid"
+            "status": "paid",
         }
 
-        response = self.client.post(
-            self.list_url,
-            data,
-            format="json"
-        )
+        response = self.client.post(self.list_url, data, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Transaction.objects.count(), 1)
@@ -159,14 +128,10 @@ class TransactionAPITests(APITestCase):
             "description": "Despesa indevida",
             "amount": "100.00",
             "transaction_date": timezone.now().isoformat(),
-            "status": "paid"
+            "status": "paid",
         }
 
-        response = self.client.post(
-            self.list_url,
-            data,
-            format="json"
-        )
+        response = self.client.post(self.list_url, data, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(Transaction.objects.count(), 0)
@@ -181,7 +146,7 @@ class TransactionAPITests(APITestCase):
             type=Transaction.Type.EXPENSE,
             description="Minha despesa",
             amount="100.00",
-            transaction_date=timezone.now()
+            transaction_date=timezone.now(),
         )
 
         Transaction.objects.create(
@@ -190,14 +155,11 @@ class TransactionAPITests(APITestCase):
             type=Transaction.Type.EXPENSE,
             description="Despesa de outro usuário",
             amount="200.00",
-            transaction_date=timezone.now()
+            transaction_date=timezone.now(),
         )
 
         response = self.client.get(self.list_url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(
-            response.data[0]["description"],
-            "Minha despesa"
-        )
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["description"], "Minha despesa")
