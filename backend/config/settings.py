@@ -52,6 +52,10 @@ INSTALLED_APPS = [
     "categories",
     "transactions",
     "reports",
+    "budgets",
+    "goals",
+    "recurrences",
+    "installments",
 ]
 
 AUTH_USER_MODEL = "users.User"
@@ -160,6 +164,10 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "API de gestão financeira pessoal.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "ENUM_NAME_OVERRIDES": {
+        "BudgetLevelEnum": "budgets.selectors.Level.CHOICES",
+        "TransactionTypeEnum": "transactions.models.Transaction.Type",
+    },
 }
 
 
