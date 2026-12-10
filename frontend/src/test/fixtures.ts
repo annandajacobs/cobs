@@ -1,8 +1,12 @@
 import type {
   Account,
+  Budget,
   ByCategory,
   Category,
+  Goal,
+  InstallmentPurchase,
   MonthPoint,
+  Recurrence,
   Summary,
   Transaction,
 } from '../api/types'
@@ -18,6 +22,8 @@ export const accounts: Account[] = [
     initial_balance: '1000.00',
     current_balance: '4079.65',
     projected_balance: '3999.65',
+    reserved_balance: '0.00',
+    available_balance: '4079.65',
     is_active: true,
   },
   {
@@ -28,6 +34,8 @@ export const accounts: Account[] = [
     initial_balance: '0.00',
     current_balance: '500.00',
     projected_balance: '500.00',
+    reserved_balance: '1250.00',
+    available_balance: '-750.00',
     is_active: true,
   },
   {
@@ -38,6 +46,8 @@ export const accounts: Account[] = [
     initial_balance: '0.00',
     current_balance: '0.00',
     projected_balance: '0.00',
+    reserved_balance: '0.00',
+    available_balance: '0.00',
     is_active: false,
   },
 ]
@@ -83,6 +93,8 @@ export const summary: Summary = {
   month: '2026-03',
   total_balance: '4579.65',
   projected_balance: '4499.65',
+  reserved_for_goals: '0.00',
+  available_balance: '4579.65',
   income: '3500.00',
   expense: '420.35',
   net: '3079.65',
@@ -114,6 +126,99 @@ export const monthly: MonthPoint[] = ['10', '11', '12', '01', '02', '03'].map(
   }),
 )
 
+export const budgets: Budget[] = [
+  {
+    id: 1,
+    category: null,
+    category_name: null,
+    category_color: null,
+    month: '2026-03',
+    amount: '2000.00',
+    spent: '420.35',
+    committed: '80.00',
+    available: '1579.65',
+    percentage: 21,
+    projected_percentage: 25,
+    level: 'ok',
+    projected_level: 'ok',
+  },
+  {
+    id: 2,
+    category: 20,
+    category_name: 'Mercado',
+    category_color: '#ff0000',
+    month: '2026-03',
+    amount: '300.00',
+    spent: '320.35',
+    committed: '0.00',
+    available: '-20.35',
+    percentage: 106.8,
+    projected_percentage: 106.8,
+    level: 'exceeded',
+    projected_level: 'exceeded',
+  },
+]
+
+export const goals: Goal[] = [
+  {
+    id: 7,
+    name: 'Viagem',
+    account: 2,
+    account_name: 'Reserva',
+    account_shortfall: null,
+    target_amount: '5000.00',
+    target_date: '2026-12-31',
+    status: 'active',
+    accumulated: '1250.00',
+    remaining: '3750.00',
+    progress: 25,
+    monthly_needed: '375.00',
+    is_overdue: false,
+  },
+]
+
+export const recurrences: Recurrence[] = [
+  {
+    id: 5,
+    account: 1,
+    account_name: 'Corrente',
+    destination_account: null,
+    destination_account_name: null,
+    category: 20,
+    category_name: 'Mercado',
+    type: 'expense',
+    description: 'Feira semanal',
+    amount: '120.00',
+    frequency: 'weekly',
+    start_date: '2026-03-02',
+    end_date: null,
+    next_occurrence: '2026-04-20',
+    status: 'active',
+    occurrence_count: 7,
+  },
+]
+
+export const purchases: InstallmentPurchase[] = [
+  {
+    id: 9,
+    account: 1,
+    account_name: 'Corrente',
+    category: 20,
+    category_name: 'Mercado',
+    description: 'Geladeira',
+    total_amount: '1000.00',
+    installment_count: 3,
+    installment_amount: '333.33',
+    first_due_date: '2026-02-10',
+    paid_count: 1,
+    pending_count: 2,
+    cancelled_count: 0,
+    paid_amount: '333.34',
+    pending_amount: '666.66',
+    next_due_date: '2026-03-10T15:00:00Z',
+  },
+]
+
 /** Rotas de um usuário autenticado com dados em todas as telas. */
 export function loggedInRoutes() {
   return {
@@ -124,5 +229,10 @@ export function loggedInRoutes() {
     'GET /dashboard/summary/': { data: summary },
     'GET /dashboard/by-category/': { data: byCategory },
     'GET /dashboard/monthly/': { data: monthly },
+    'GET /budgets/': { data: budgets },
+    'GET /goals/': { data: goals },
+    'GET /recurrences/': { data: recurrences },
+    'GET /installments/': { data: page(purchases) },
+    'POST /recurrences/generate/': { data: { created: 0, failed: [] } },
   }
 }

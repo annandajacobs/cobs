@@ -1,12 +1,28 @@
+import { lazy, Suspense, type ReactNode } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/context'
 import { Layout } from './components/Layout'
+import { Loading } from './components/ui'
 import { AccountsPage } from './pages/AccountsPage'
 import { AuthPage } from './pages/AuthPage'
 import { CategoriesPage } from './pages/CategoriesPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { TransactionsPage } from './pages/TransactionsPage'
+
+// Telas de planejamento são baixadas só quando abertas.
+const BudgetsPage = lazy(() =>
+  import('./pages/BudgetsPage').then((m) => ({ default: m.BudgetsPage })),
+)
+const GoalsPage = lazy(() => import('./pages/GoalsPage').then((m) => ({ default: m.GoalsPage })))
+const RecurrencesPage = lazy(() =>
+  import('./pages/RecurrencesPage').then((m) => ({ default: m.RecurrencesPage })),
+)
+const InstallmentsPage = lazy(() =>
+  import('./pages/InstallmentsPage').then((m) => ({ default: m.InstallmentsPage })),
+)
+
+const deferred = (page: ReactNode) => <Suspense fallback={<Loading />}>{page}</Suspense>
 
 function App() {
   const { user } = useAuth()
@@ -28,6 +44,10 @@ function App() {
         <Route path="movimentacoes" element={<TransactionsPage />} />
         <Route path="contas" element={<AccountsPage />} />
         <Route path="categorias" element={<CategoriesPage />} />
+        <Route path="orcamentos" element={deferred(<BudgetsPage />)} />
+        <Route path="metas" element={deferred(<GoalsPage />)} />
+        <Route path="recorrencias" element={deferred(<RecurrencesPage />)} />
+        <Route path="parcelamentos" element={deferred(<InstallmentsPage />)} />
         <Route path="perfil" element={<ProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
