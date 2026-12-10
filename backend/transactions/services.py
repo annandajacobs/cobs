@@ -7,6 +7,8 @@ partir das movimentações, então nada além do próprio registro precisa mudar
 
 from django.core.exceptions import ValidationError
 
+from config import integrity
+
 from .models import Transaction
 
 _INACTIVE_MESSAGES = {
@@ -18,7 +20,10 @@ _INACTIVE_MESSAGES = {
 
 def _validate_and_save(transaction, newly_assigned):
     # As CheckConstraints repetem clean(); o banco continua a aplicá-las.
-    transaction.full_clean(validate_constraints=False)
+    def validate():
+        transaction.full_clean(validate_constraints=False)
+
+    validate()
 
     # Registros inativos não recebem novos vínculos, mas movimentações antigas
     # continuam editáveis.
@@ -32,8 +37,7 @@ def _validate_and_save(transaction, newly_assigned):
     if errors:
         raise ValidationError(errors)
 
-    transaction.save()
-    return transaction
+    return integrity.save(transaction, validate=validate)
 
 
 def create_transaction(*, user, **data):

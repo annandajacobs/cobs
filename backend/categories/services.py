@@ -2,14 +2,17 @@
 
 from django.core.exceptions import ValidationError
 
+from config import integrity
+
 from .models import Category
+
+IN_USE = "Categorias com movimentações não podem ser excluídas. Desative a categoria."
 
 
 def create_category(*, user, **data):
     category = Category(user=user, **data)
     category.full_clean()
-    category.save()
-    return category
+    return integrity.save(category, validate=category.full_clean)
 
 
 def update_category(*, category, **changes):
@@ -21,14 +24,10 @@ def update_category(*, category, **changes):
     for field, value in changes.items():
         setattr(category, field, value)
     category.full_clean()
-    category.save()
-    return category
+    return integrity.save(category, validate=category.full_clean)
 
 
 def delete_category(*, category):
     if category.transactions.exists():
-        raise ValidationError(
-            "Categorias com movimentações não podem ser excluídas. "
-            "Desative a categoria."
-        )
-    category.delete()
+        raise ValidationError(IN_USE)
+    integrity.delete(category, in_use_message=IN_USE)

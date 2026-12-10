@@ -2,27 +2,27 @@
 
 from django.core.exceptions import ValidationError
 
+from config import integrity
+
 from .models import Account
+
+IN_USE = "Contas com movimentações não podem ser excluídas. Desative a conta."
 
 
 def create_account(*, user, **data):
     account = Account(user=user, **data)
     account.full_clean()
-    account.save()
-    return account
+    return integrity.save(account, validate=account.full_clean)
 
 
 def update_account(*, account, **changes):
     for field, value in changes.items():
         setattr(account, field, value)
     account.full_clean()
-    account.save()
-    return account
+    return integrity.save(account, validate=account.full_clean)
 
 
 def delete_account(*, account):
     if account.transactions.exists() or account.received_transfers.exists():
-        raise ValidationError(
-            "Contas com movimentações não podem ser excluídas. Desative a conta."
-        )
-    account.delete()
+        raise ValidationError(IN_USE)
+    integrity.delete(account, in_use_message=IN_USE)

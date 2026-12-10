@@ -6,6 +6,8 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 
+from config import integrity
+
 from .models import User
 
 
@@ -27,8 +29,7 @@ def register_user(*, email, password, first_name="", last_name=""):
     _validate_new_password(password, user, "password")
     user.set_password(password)
     user.full_clean()
-    user.save()
-    return user
+    return integrity.save(user, validate=user.full_clean)
 
 
 def authenticate_by_email(*, request, email, password):
@@ -44,9 +45,12 @@ def update_profile(*, user, **changes):
         changes["email"] = changes["email"].strip().lower()
     for field, value in changes.items():
         setattr(user, field, value)
-    user.full_clean(exclude=["password"])
-    user.save(update_fields=list(changes) or None)
-    return user
+
+    def validate():
+        user.full_clean(exclude=["password"])
+
+    validate()
+    return integrity.save(user, validate=validate, update_fields=list(changes) or None)
 
 
 def change_password(*, user, current_password, new_password):
