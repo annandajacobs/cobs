@@ -11,6 +11,12 @@ class AccountSerializer(serializers.ModelSerializer):
     projected_balance = serializers.DecimalField(
         max_digits=16, decimal_places=2, read_only=True
     )
+    reserved_balance = serializers.DecimalField(
+        max_digits=16, decimal_places=2, read_only=True
+    )
+    available_balance = serializers.DecimalField(
+        max_digits=16, decimal_places=2, read_only=True
+    )
 
     class Meta:
         model = Account
@@ -22,6 +28,8 @@ class AccountSerializer(serializers.ModelSerializer):
             "initial_balance",
             "current_balance",
             "projected_balance",
+            "reserved_balance",
+            "available_balance",
             "is_active",
             "created_at",
             "updated_at",

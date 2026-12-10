@@ -5,6 +5,7 @@ from decimal import Decimal
 from django.db.models import DecimalField, F, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 
+from goals.models import Goal, GoalContribution
 from transactions.models import Transaction
 
 from .models import Account
@@ -28,15 +29,36 @@ def _balance(**filters):
     return (
         F("initial_balance")
         + _total("account", type=Transaction.Type.INCOME, **filters)
+        + _total("account", type=Transaction.Type.REFUND, **filters)
         - _total("account", type=Transaction.Type.EXPENSE, **filters)
         - _total("account", type=Transaction.Type.TRANSFER, **filters)
         + _total("destination_account", type=Transaction.Type.TRANSFER, **filters)
     )
 
 
+def _reserved():
+    """Quanto do saldo da conta está reservado para metas não canceladas."""
+    totals = (
+        GoalContribution.objects.filter(goal__account=OuterRef("pk"))
+        .exclude(goal__status=Goal.Status.CANCELLED)
+        .order_by()
+        .values("goal__account")
+        .annotate(total=Sum("amount"))
+        .values("total")
+    )
+    return Coalesce(Subquery(totals), Value(Decimal("0")), output_field=MONEY)
+
+
 def accounts_for(user):
-    """Contas do usuário com saldo atual (realizado) e previsto (com pendentes)."""
+    """Contas do usuário com saldo atual (realizado) e previsto (com pendentes).
+
+    Movimentações canceladas não entram em nenhum dos dois. O saldo livre é o
+    atual menos o reservado para metas (negativo se o dinheiro reservado já
+    foi gasto).
+    """
     return Account.objects.filter(user=user).annotate(
         current_balance=_balance(status=Transaction.Status.PAID),
-        projected_balance=_balance(),
+        projected_balance=_balance(status__in=Transaction.EFFECTIVE_STATUSES),
+        reserved_balance=_reserved(),
+        available_balance=F("current_balance") - F("reserved_balance"),
     )

@@ -7,6 +7,7 @@ from config import integrity
 from .models import Account
 
 IN_USE = "Contas com movimentações não podem ser excluídas. Desative a conta."
+USED_BY_GOALS = "Esta conta guarda o dinheiro de metas. Mude a conta das metas antes."
 
 
 def create_account(*, user, **data):
@@ -25,4 +26,6 @@ def update_account(*, account, **changes):
 def delete_account(*, account):
     if account.transactions.exists() or account.received_transfers.exists():
         raise ValidationError(IN_USE)
+    if account.goals.exists():
+        raise ValidationError(USED_BY_GOALS)
     integrity.delete(account, in_use_message=IN_USE)
