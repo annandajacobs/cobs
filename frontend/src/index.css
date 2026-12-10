@@ -128,7 +128,7 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
 dialog form { display: flex; flex-direction: column; gap: 0.6rem; }
-.field { display: flex; flex-direction: column; gap: 0.2rem; }
+.field, .field > label { display: flex; flex-direction: column; gap: 0.2rem; }
 .check { display: flex; align-items: center; gap: 0.5rem; }
 
 @media (max-width: 720px) {

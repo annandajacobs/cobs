@@ -29,12 +29,19 @@ export function Field({
   error?: string
   children: ReactNode
 }) {
+  // O erro fica fora do <label> para não entrar no nome acessível do campo.
   return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-      {error && <small className="error">{error}</small>}
-    </label>
+    <div className="field">
+      <label>
+        <span>{label}</span>
+        {children}
+      </label>
+      {error && (
+        <small className="error" role="alert">
+          {error}
+        </small>
+      )}
+    </div>
   )
 }
 
