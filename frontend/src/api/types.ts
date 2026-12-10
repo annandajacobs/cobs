@@ -22,7 +22,14 @@ export const TRANSACTION_TYPES = {
   transfer: 'Transferência',
 } as const
 
-export const STATUSES = { paid: 'Realizada', pending: 'Pendente' } as const
+export const STATUSES = {
+  paid: 'Realizada',
+  pending: 'Pendente',
+  cancelled: 'Cancelada',
+} as const
+
+/** Todos os tipos, incluindo estornos (criados a partir de uma despesa). */
+export const TYPE_LABELS = { ...TRANSACTION_TYPES, refund: 'Estorno' } as const
 
 export interface Account {
   id: number
@@ -32,6 +39,8 @@ export interface Account {
   initial_balance: string
   current_balance: string
   projected_balance: string
+  reserved_balance: string
+  available_balance: string
   is_active: boolean
 }
 
@@ -51,11 +60,19 @@ export interface Transaction {
   destination_account_name: string | null
   category: number | null
   category_name: string | null
-  type: keyof typeof TRANSACTION_TYPES
+  type: keyof typeof TYPE_LABELS
   description: string
   amount: string
   transaction_date: string
   status: keyof typeof STATUSES
+  refund_of?: number | null
+  refund_of_description?: string | null
+  refunded_amount?: string | null
+  recurrence?: number | null
+  occurrence_date?: string | null
+  installment_purchase?: number | null
+  installment_number?: number | null
+  installment_count?: number | null
 }
 
 export interface Page<T> {
@@ -69,6 +86,7 @@ export interface Totals {
   income: string
   expense: string
   net: string
+  refunds?: string
   pending_income: string
   pending_expense: string
 }
@@ -77,6 +95,8 @@ export interface Summary extends Totals {
   month: string
   total_balance: string
   projected_balance: string
+  reserved_for_goals: string
+  available_balance: string
   previous: Totals
 }
 
@@ -96,4 +116,105 @@ export interface MonthPoint {
   income: string
   expense: string
   net: string
+}
+
+export type Level = 'ok' | 'warning' | 'exceeded'
+
+export interface Budget {
+  id: number
+  category: number | null
+  category_name: string | null
+  category_color: string | null
+  month: string
+  amount: string
+  spent: string
+  committed: string
+  available: string
+  percentage: number
+  projected_percentage: number
+  level: Level
+  projected_level: Level
+}
+
+export const GOAL_STATUSES = {
+  active: 'Em andamento',
+  achieved: 'Concluída',
+  cancelled: 'Cancelada',
+} as const
+
+export interface Goal {
+  id: number
+  name: string
+  account: number | null
+  account_name: string | null
+  account_shortfall: string | null
+  target_amount: string
+  target_date: string | null
+  status: keyof typeof GOAL_STATUSES
+  accumulated: string
+  remaining: string
+  progress: number
+  monthly_needed: string | null
+  is_overdue: boolean
+}
+
+export interface Contribution {
+  id: number
+  amount: string
+  date: string
+  note: string
+  transaction: number | null
+  transaction_description: string | null
+}
+
+export const FREQUENCIES = {
+  daily: 'Diária',
+  weekly: 'Semanal',
+  monthly: 'Mensal',
+  yearly: 'Anual',
+} as const
+
+export const RECURRENCE_STATUSES = {
+  active: 'Ativa',
+  paused: 'Pausada',
+  finished: 'Encerrada',
+} as const
+
+export interface Recurrence {
+  id: number
+  account: number
+  account_name: string
+  destination_account: number | null
+  destination_account_name: string | null
+  category: number | null
+  category_name: string | null
+  type: keyof typeof TRANSACTION_TYPES
+  description: string
+  amount: string
+  frequency: keyof typeof FREQUENCIES
+  start_date: string
+  end_date: string | null
+  next_occurrence: string
+  status: keyof typeof RECURRENCE_STATUSES
+  occurrence_count: number
+}
+
+export interface InstallmentPurchase {
+  id: number
+  account: number
+  account_name: string
+  category: number | null
+  category_name: string | null
+  description: string
+  total_amount: string
+  installment_count: number
+  installment_amount: string
+  first_due_date: string
+  paid_count: number
+  pending_count: number
+  cancelled_count: number
+  paid_amount: string
+  pending_amount: string
+  next_due_date: string | null
+  installments?: Transaction[]
 }

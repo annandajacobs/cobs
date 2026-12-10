@@ -8,6 +8,9 @@ export const money = (value: string | number) => currency.format(Number(value))
 export const compactNumber = (value: number) => compact.format(value)
 export const shortDate = (iso: string) => new Date(iso).toLocaleDateString('pt-BR')
 
+/** Data pura AAAA-MM-DD (sem horário), exibida sem conversão de fuso. */
+export const plainDate = (day: string) => day.split('-').reverse().join('/')
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 /** AAAA-MM-DD no fuso do navegador. */
@@ -28,4 +31,15 @@ export function monthLabel(month: string) {
     .toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' })
     .replace('.', '')
     .replace(' de ', '/')
+}
+
+/** Valor monetário positivo com até duas casas decimais. */
+export const MONEY_PATTERN = /^\d{1,12}(\.\d{1,2})?$/
+
+/** Divide um total em parcelas de centavos inteiros, como o backend. */
+export function splitAmount(total: number, parts: number) {
+  const cents = Math.round(total * 100)
+  const base = Math.floor(cents / parts)
+  const rest = cents - base * parts
+  return Array.from({ length: parts }, (_, i) => (base + (i < rest ? 1 : 0)) / 100)
 }

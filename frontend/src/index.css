@@ -137,3 +137,18 @@ dialog form { display: flex; flex-direction: column; gap: 0.6rem; }
   nav .brand, nav span { display: none; }
   main { padding: 1rem; }
 }
+
+/* Orçamentos e metas */
+:root { --warning: #8a5a00; }
+@media (prefers-color-scheme: dark) { :root { --warning: #f0b74a; } }
+.meter { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.meter span { display: block; height: 100%; border-radius: 0 5px 5px 0; background: var(--accent); }
+.meter.warning span { background: var(--warning); }
+.meter.exceeded span { background: var(--danger); }
+.level { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.9rem; }
+.level.warning { color: var(--warning); }
+.level.exceeded { color: var(--danger); }
+.level.ok { color: var(--good); }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; justify-content: space-between; }
+dialog.wide { width: min(94vw, 40rem); }
+.refund { color: var(--good); }

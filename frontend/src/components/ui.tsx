@@ -56,10 +56,12 @@ export function Modal({
   title,
   onClose,
   children,
+  wide = false,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
+  wide?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -68,7 +70,12 @@ export function Modal({
   }, [])
 
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={title}>
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      aria-label={title}
+      className={wide ? 'wide' : undefined}
+    >
       <header>
         <h2>{title}</h2>
         <button type="button" className="icon" onClick={onClose} aria-label="Fechar">
