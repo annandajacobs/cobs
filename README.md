@@ -60,8 +60,12 @@ python manage.py test
 ruff check . && ruff format --check .
 
 cd ../frontend
-npm run lint && npm run build
+npm run lint && npm test && npm run build
 ```
+
+As mesmas verificações rodam no GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) a cada pull request e a cada push na `main`. Para executar o pipeline localmente: `act pull_request`.
+
+Os testes do frontend (Vitest + Testing Library) ficam em `frontend/src/test/`. Eles renderizam a aplicação inteira e substituem apenas a camada HTTP (`mockApi`), então verificam o que o usuário vê e o que é enviado à API.
 
 ## Arquitetura do backend
 
@@ -71,6 +75,8 @@ services.py           escritas e regras de negócio
 selectors.py          leituras, sempre filtradas por usuário
 models.py             consistência e restrições no banco
 ```
+
+Toda gravação passa por `config/integrity.py`. Se duas requisições simultâneas violarem uma restrição de unicidade, ou se um registro referenciado for removido no meio da operação, o conflito vira uma resposta 400 com a mesma mensagem de uma requisição comum, em vez de erro 500. Violações inesperadas continuam sendo propagadas.
 
 Os saldos não são armazenados: são calculados a partir das movimentações, o que impede divergência entre saldo e histórico. Apenas movimentações realizadas entram no saldo atual; o previsto inclui as pendentes. Os indicadores usam o fuso de `TIME_ZONE`, e o saldo total considera somente contas ativas.
 

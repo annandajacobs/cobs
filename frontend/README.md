@@ -9,3 +9,4 @@ Instruções de execução e arquitetura estão no [README principal](../README.
 | `components/` | Layout, formulários, tabela e gráfico |
 | `pages/` | Uma tela por rota |
 | `lib/` | Formatação de datas e valores |
+| `test/` | Testes (`npm test`) e utilitários: API falsa, dados de exemplo, render |
