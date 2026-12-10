@@ -3,8 +3,8 @@ from datetime import date
 from rest_framework import serializers
 
 
-def money():
-    return serializers.DecimalField(max_digits=18, decimal_places=2)
+def money(**kwargs):
+    return serializers.DecimalField(max_digits=18, decimal_places=2, **kwargs)
 
 
 class MonthField(serializers.DateField):
@@ -38,6 +38,7 @@ class TotalsSerializer(serializers.Serializer):
     income = money()
     expense = money()
     net = money()
+    refunds = money()
     pending_income = money()
     pending_expense = money()
 
@@ -46,6 +47,8 @@ class SummarySerializer(TotalsSerializer):
     month = MonthField()
     total_balance = money()
     projected_balance = money()
+    reserved_for_goals = money()
+    available_balance = money()
     previous = TotalsSerializer()
 
 

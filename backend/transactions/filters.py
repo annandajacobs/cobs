@@ -23,7 +23,7 @@ class TransactionFilter(django_filters.FilterSet):
 
     class Meta:
         model = Transaction
-        fields = ["type", "status"]
+        fields = ["type", "status", "recurrence", "installment_purchase"]
 
     def filter_account(self, queryset, name, value):
         return queryset.filter(Q(account_id=value) | Q(destination_account_id=value))
