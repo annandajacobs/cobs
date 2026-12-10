@@ -102,6 +102,12 @@ export function AccountsPage() {
               </p>
               <p className="figure">{money(account.current_balance)}</p>
               <p className="muted">Previsto: {money(account.projected_balance)}</p>
+              {Number(account.reserved_balance) > 0 && (
+                <p className={Number(account.available_balance) < 0 ? 'error' : 'muted'}>
+                  Reservado para metas: {money(account.reserved_balance)} · Livre:{' '}
+                  {money(account.available_balance)}
+                </p>
+              )}
               <div className="actions">
                 <button type="button" onClick={() => setEditing(account)}>
                   Editar

@@ -165,3 +165,16 @@ describe('contas', () => {
     expect(await screen.findByRole('heading', { name: 'Reserva' })).toBeInTheDocument()
   })
 })
+
+describe('reservas de metas nas contas', () => {
+  it('mostra o reservado e o saldo livre, destacando reserva descoberta', async () => {
+    mockApi(loggedInRoutes())
+    renderApp('/contas')
+    const card = within((await screen.findByRole('heading', { name: 'Reserva' })).closest('li')!)
+    const line = card.getByText(/Reservado para metas/)
+    expect(line).toHaveTextContent(/R\$\s1\.250,00 · Livre: -R\$\s750,00/)
+    expect(line).toHaveClass('error')
+    const checking = within(screen.getByRole('heading', { name: 'Corrente' }).closest('li')!)
+    expect(checking.queryByText(/Reservado para metas/)).toBeNull()
+  })
+})

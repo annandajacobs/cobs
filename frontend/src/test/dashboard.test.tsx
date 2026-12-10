@@ -109,3 +109,52 @@ describe('dashboard', () => {
     expect(await screen.findByText('Saldo atual')).toBeInTheDocument()
   })
 })
+
+describe('orçamentos no dashboard', () => {
+  it('lista os orçamentos do mês, os mais consumidos primeiro', async () => {
+    const api = mockApi(loggedInRoutes())
+    renderApp('/')
+
+    const section = within(
+      (await screen.findByRole('heading', { name: 'Orçamentos do mês' })).closest('section')!,
+    )
+    const meters = section.getAllByRole('meter')
+    expect(meters.map((m) => m.getAttribute('aria-label'))).toEqual([
+      'Consumo de Mercado',
+      'Consumo de Geral',
+    ])
+    expect(section.getByText('Limite ultrapassado')).toBeInTheDocument()
+    expect(api.find('GET', '/budgets/')[0].params).toEqual({ month: '2026-03' })
+  })
+
+  it('sugere definir limites quando não há orçamentos', async () => {
+    mockApi({ ...loggedInRoutes(), 'GET /budgets/': { data: [] } })
+    renderApp('/')
+    expect(await screen.findByRole('link', { name: 'Definir limites' })).toHaveAttribute(
+      'href',
+      '/orcamentos',
+    )
+  })
+})
+
+describe('estornos e metas no dashboard', () => {
+  it('mostra estornos descontados e o saldo livre de metas', async () => {
+    mockApi({
+      ...loggedInRoutes(),
+      'GET /dashboard/summary/': {
+        data: {
+          ...summary,
+          refunds: '50.00',
+          reserved_for_goals: '1250.00',
+          available_balance: '3329.65',
+        },
+      },
+    })
+    renderApp('/')
+    await screen.findByText('Saldo atual')
+    expect(stat('Saldo atual').getByText(/Livre de metas: R\$\s3\.329,65/)).toBeInTheDocument()
+    expect(
+      stat('Despesas do mês').getByText(/Já descontados estornos de R\$\s50,00/),
+    ).toBeInTheDocument()
+  })
+})

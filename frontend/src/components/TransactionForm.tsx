@@ -2,13 +2,13 @@ import { useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { useAccounts, useCategories, useChange } from '../api/hooks'
 import { STATUSES, TRANSACTION_TYPES, type Transaction } from '../api/types'
-import { dateInput } from '../lib/format'
+import { dateInput, money } from '../lib/format'
 import { Field, FormError, Loading } from './ui'
 import { useApiForm } from './useApiForm'
 
 const schema = z
   .object({
-    type: z.enum(['expense', 'income', 'transfer']),
+    type: z.enum(['expense', 'income', 'transfer', 'refund']),
     description: z.string().trim().min(1, 'Informe a descrição.').max(200),
     amount: z
       .string()
@@ -18,12 +18,19 @@ const schema = z
     account: z.string().min(1, 'Selecione a conta.'),
     destination_account: z.string(),
     category: z.string(),
-    status: z.enum(['paid', 'pending']),
+    status: z.enum(['paid', 'pending', 'cancelled']),
   })
   .refine((v) => v.type !== 'transfer' || v.destination_account !== '', {
     path: ['destination_account'],
     message: 'Selecione a conta de destino.',
   })
+
+// Situações oferecidas a partir da atual (as mesmas regras do backend).
+const NEXT_STATUSES: Record<Transaction['status'], Transaction['status'][]> = {
+  pending: ['pending', 'paid', 'cancelled'],
+  paid: ['paid', 'pending'],
+  cancelled: ['cancelled', 'pending'],
+}
 
 export function TransactionForm({
   transaction,
@@ -50,6 +57,13 @@ export function TransactionForm({
   })
   const { errors, isSubmitting } = form.formState
   const type = useWatch({ control: form.control, name: 'type' })
+  // Valor e tipo de uma parcela são definidos pela compra parcelada.
+  const isInstallment = !!transaction?.installment_purchase
+  // Tipo e categoria de um estorno vêm da despesa original.
+  const isRefund = transaction?.type === 'refund'
+  const statusOptions = transaction
+    ? NEXT_STATUSES[transaction.status]
+    : (['paid', 'pending'] as const)
 
   if (accounts.isPending || categories.isPending) return <Loading />
 
@@ -84,25 +98,39 @@ export function TransactionForm({
 
   return (
     <form noValidate onSubmit={submit}>
-      <Field label="Tipo" error={errors.type?.message}>
-        <select
-          {...form.register('type', {
-            onChange: () => form.setValue('category', ''),
-          })}
-        >
-          {Object.entries(TRANSACTION_TYPES).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </Field>
+      {isRefund ? (
+        <p className="muted">
+          Estorno de “{transaction.refund_of_description}”. O valor volta para a conta
+          na data informada e reduz as despesas desse mês.
+        </p>
+      ) : isInstallment ? (
+        <p className="muted">
+          Parcela {transaction.installment_number}/{transaction.installment_count} ·{' '}
+          {money(transaction.amount)}. Valor e tipo são definidos pela compra parcelada.
+        </p>
+      ) : (
+        <Field label="Tipo" error={errors.type?.message}>
+          <select
+            {...form.register('type', {
+              onChange: () => form.setValue('category', ''),
+            })}
+          >
+            {Object.entries(TRANSACTION_TYPES).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <Field label="Descrição" error={errors.description?.message}>
         <input {...form.register('description')} />
       </Field>
-      <Field label="Valor (R$)" error={errors.amount?.message}>
-        <input type="number" step="0.01" min="0.01" {...form.register('amount')} />
-      </Field>
+      {!isInstallment && (
+        <Field label="Valor (R$)" error={errors.amount?.message}>
+          <input type="number" step="0.01" min="0.01" {...form.register('amount')} />
+        </Field>
+      )}
       <Field label="Data" error={errors.transaction_date?.message}>
         <input type="date" {...form.register('transaction_date')} />
       </Field>
@@ -122,7 +150,7 @@ export function TransactionForm({
             {accountOptions(transaction?.destination_account)}
           </select>
         </Field>
-      ) : (
+      ) : isRefund ? null : (
         <Field label="Categoria" error={errors.category?.message}>
           <select {...form.register('category')}>
             <option value="">Sem categoria</option>
@@ -141,9 +169,9 @@ export function TransactionForm({
       )}
       <Field label="Situação" error={errors.status?.message}>
         <select {...form.register('status')}>
-          {Object.entries(STATUSES).map(([value, label]) => (
+          {statusOptions.map((value) => (
             <option key={value} value={value}>
-              {label}
+              {STATUSES[value]}
             </option>
           ))}
         </select>

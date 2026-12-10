@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { mockApi } from './api'
+import { mockApi, page } from './api'
 import { loggedInRoutes, transactions } from './fixtures'
 import { renderApp } from './render'
 
@@ -194,5 +194,138 @@ describe('registro de movimentações', () => {
       category: 20,
       transaction_date: '2026-03-10T15:00:00Z',
     })
+  })
+})
+
+describe('situação e estornos', () => {
+  it('cancela uma pendente; realizadas não são canceladas', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const api = mockApi({ ...loggedInRoutes(), 'PATCH /transactions/101/': { data: {} } })
+    const { user } = renderApp('/movimentacoes')
+
+    await screen.findByRole('cell', { name: 'Guardar' })
+    expect(row('Compras do mês').queryByRole('button', { name: 'Cancelar' })).toBeNull()
+    // Transferências não são estornadas.
+    expect(row('Guardar').queryByRole('button', { name: 'Estornar' })).toBeNull()
+    await user.click(row('Guardar').getByRole('button', { name: 'Cancelar' }))
+    await vi.waitFor(() =>
+      expect(api.find('PATCH', '/transactions/101/')[0]?.data).toEqual({ status: 'cancelled' }),
+    )
+  })
+
+  it('oferece apenas as mudanças de situação permitidas', async () => {
+    mockApi(loggedInRoutes())
+    const { user } = renderApp('/movimentacoes')
+
+    await screen.findByRole('cell', { name: 'Compras do mês' })
+    await user.click(row('Compras do mês').getByRole('button', { name: 'Editar' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(options(dialog.getByLabelText('Situação'))).toEqual(['Realizada', 'Pendente'])
+  })
+
+  it('registra um estorno parcial na data da devolução', async () => {
+    const api = mockApi({
+      ...loggedInRoutes(),
+      'GET /transactions/': {
+        data: page([{ ...transactions[0], refunded_amount: '120.35' }]),
+      },
+      'POST /transactions/100/refund/': { status: 201 },
+    })
+    const { user } = renderApp('/movimentacoes')
+
+    await screen.findByRole('cell', { name: /Compras do mês/ })
+    expect(screen.getByText(/Estornado: R\$\s120,35/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Estornar' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Registrar estorno' }))
+    expect(await dialog.findByText(/o mês da compra não muda/)).toBeInTheDocument()
+
+    // O padrão é o valor que ainda pode ser devolvido.
+    const amount = dialog.getByLabelText(/Valor devolvido/)
+    expect(amount).toHaveValue(300)
+    await user.clear(amount)
+    await user.type(amount, '300.01')
+    await user.click(dialog.getByRole('button', { name: 'Registrar estorno' }))
+    expect(dialog.getByText(/O máximo é R\$\s300,00\./)).toBeInTheDocument()
+
+    await user.clear(amount)
+    await user.type(amount, '50')
+    await user.selectOptions(dialog.getByLabelText('Situação'), 'Aguardando crédito')
+    await user.click(dialog.getByRole('button', { name: 'Registrar estorno' }))
+
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(api.find('POST', '/transactions/100/refund/')[0].data).toEqual({
+      amount: '50',
+      transaction_date: '2026-03-15T15:00:00.000Z',
+      account: 1,
+      status: 'pending',
+    })
+  })
+
+  it('não oferece estorno para despesa já devolvida por inteiro', async () => {
+    mockApi({
+      ...loggedInRoutes(),
+      'GET /transactions/': {
+        data: page([{ ...transactions[0], refunded_amount: '420.35' }]),
+      },
+    })
+    renderApp('/movimentacoes')
+    await screen.findByText(/Estornado: R\$\s420,35/)
+    expect(screen.queryByRole('button', { name: 'Estornar' })).toBeNull()
+  })
+
+  it('mostra o estorno como entrada e protege tipo e categoria', async () => {
+    mockApi({
+      ...loggedInRoutes(),
+      'GET /transactions/': {
+        data: page([
+          {
+            ...transactions[0],
+            id: 300,
+            type: 'refund',
+            description: 'Estorno: Compras do mês',
+            amount: '50.00',
+            refund_of: 100,
+            refund_of_description: 'Compras do mês',
+          },
+        ]),
+      },
+    })
+    const { user } = renderApp('/movimentacoes')
+
+    await screen.findByRole('cell', { name: 'Estorno: Compras do mês' })
+    expect(row('Estorno: Compras do mês').getByText(/\+R\$\s50,00/)).toBeInTheDocument()
+    await user.click(row('Estorno: Compras do mês').getByRole('button', { name: 'Editar' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/Estorno de “Compras do mês”/)).toBeInTheDocument()
+    expect(dialog.queryByLabelText('Tipo')).toBeNull()
+    expect(dialog.queryByLabelText('Categoria')).toBeNull()
+    expect(dialog.getByLabelText(/Valor/)).toHaveValue(50)
+  })
+
+  it('protege valor, tipo e exclusão de parcelas', async () => {
+    mockApi({
+      ...loggedInRoutes(),
+      'GET /transactions/': {
+        data: page([
+          {
+            ...transactions[0],
+            description: 'Geladeira (2/3)',
+            status: 'pending',
+            installment_purchase: 9,
+            installment_number: 2,
+            installment_count: 3,
+          },
+        ]),
+      },
+    })
+    const { user } = renderApp('/movimentacoes')
+
+    await screen.findByRole('cell', { name: 'Geladeira (2/3)' })
+    expect(row('Geladeira (2/3)').queryByRole('button', { name: 'Excluir' })).toBeNull()
+    await user.click(row('Geladeira (2/3)').getByRole('button', { name: 'Editar' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.queryByLabelText(/Valor/)).toBeNull()
+    expect(dialog.queryByLabelText('Tipo')).toBeNull()
+    expect(dialog.getByText(/Parcela 2\/3/)).toBeInTheDocument()
   })
 })

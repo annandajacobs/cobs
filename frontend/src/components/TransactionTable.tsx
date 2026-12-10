@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { STATUSES, type Transaction } from '../api/types'
 import { money, shortDate } from '../lib/format'
 
-const SIGN = { income: '+', expense: '−', transfer: '' } as const
+const SIGN = { income: '+', expense: '−', transfer: '', refund: '+' } as const
 
 export function TransactionTable({
   transactions,
@@ -29,7 +29,12 @@ export function TransactionTable({
           {transactions.map((t) => (
             <tr key={t.id}>
               <td>{shortDate(t.transaction_date)}</td>
-              <td>{t.description}</td>
+              <td>
+                {t.description}
+                {Number(t.refunded_amount ?? 0) > 0 && (
+                  <div className="muted">Estornado: {money(t.refunded_amount!)}</div>
+                )}
+              </td>
               <td>
                 {t.account_name}
                 {t.destination_account_name && ` → ${t.destination_account_name}`}

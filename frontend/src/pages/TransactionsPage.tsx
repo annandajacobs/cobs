@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { parseApiError } from '../api/client'
 import { useAccounts, useApiQuery, useCategories, useChange } from '../api/hooks'
 import {
@@ -14,6 +14,11 @@ import { currentMonth, monthRange } from '../lib/format'
 
 const PAGE_SIZE = 20
 
+// Formulário de estorno é baixado só quando usado.
+const RefundForm = lazy(() =>
+  import('../components/RefundForm').then((m) => ({ default: m.RefundForm })),
+)
+
 export function TransactionsPage() {
   const [month, setMonth] = useState(currentMonth)
   const [filters, setFilters] = useState({
@@ -25,6 +30,7 @@ export function TransactionsPage() {
   })
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<Transaction | 'new' | null>(null)
+  const [refunding, setRefunding] = useState<Transaction | null>(null)
 
   const accounts = useAccounts()
   const categories = useCategories()
@@ -39,6 +45,9 @@ export function TransactionsPage() {
   )
   const list = useApiQuery<Page<Transaction>>('/transactions/', params)
   const close = () => setEditing(null)
+
+  const setStatus = (t: Transaction, status: Transaction['status']) =>
+    change.mutate({ method: 'patch', url: `/transactions/${t.id}/`, data: { status } })
 
   // Excluir o último item de uma página deixaria a página inexistente.
   const remove = (t: Transaction) => {
@@ -124,25 +133,37 @@ export function TransactionsPage() {
             actions={(t) => (
               <>
                 {t.status === 'pending' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      change.mutate({
-                        method: 'patch',
-                        url: `/transactions/${t.id}/`,
-                        data: { status: 'paid' },
-                      })
-                    }
-                  >
-                    Realizar
-                  </button>
+                  <>
+                    <button type="button" onClick={() => setStatus(t, 'paid')}>
+                      Realizar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`Cancelar "${t.description}"?`)) {
+                          setStatus(t, 'cancelled')
+                        }
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  </>
                 )}
+                {t.type === 'expense' &&
+                  t.status === 'paid' &&
+                  Number(t.refunded_amount ?? 0) < Number(t.amount) && (
+                    <button type="button" onClick={() => setRefunding(t)}>
+                      Estornar
+                    </button>
+                  )}
                 <button type="button" onClick={() => setEditing(t)}>
                   Editar
                 </button>
-                <button type="button" className="danger" onClick={() => remove(t)}>
-                  Excluir
-                </button>
+                {!t.installment_purchase && (
+                  <button type="button" className="danger" onClick={() => remove(t)}>
+                    Excluir
+                  </button>
+                )}
               </>
             )}
           />
@@ -169,6 +190,13 @@ export function TransactionsPage() {
         </section>
       )}
 
+      {refunding && (
+        <Modal title="Registrar estorno" onClose={() => setRefunding(null)}>
+          <Suspense fallback={<Loading />}>
+            <RefundForm transaction={refunding} onDone={() => setRefunding(null)} />
+          </Suspense>
+        </Modal>
+      )}
       {editing && (
         <Modal
           title={editing === 'new' ? 'Nova movimentação' : 'Editar movimentação'}

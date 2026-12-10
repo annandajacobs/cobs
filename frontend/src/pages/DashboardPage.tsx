@@ -1,14 +1,57 @@
 import { lazy, Suspense, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApiQuery } from '../api/hooks'
-import type { ByCategory, MonthPoint, Page, Summary, Transaction } from '../api/types'
+import type {
+  Budget,
+  ByCategory,
+  MonthPoint,
+  Page,
+  Summary,
+  Transaction,
+} from '../api/types'
 import { useAuth } from '../auth/context'
+import { LevelBadge, Meter } from '../components/progress'
 import { TransactionTable } from '../components/TransactionTable'
 import { Empty, Loading, LoadError } from '../components/ui'
 import { currentMonth, money, monthRange } from '../lib/format'
 
 // A biblioteca de gráficos só é baixada quando o dashboard é aberto.
 const MonthlyChart = lazy(() => import('../components/MonthlyChart'))
+
+/** Orçamentos do mês; os mais consumidos primeiro. Falhas não travam o dashboard. */
+function BudgetAlerts({ month }: { month: string }) {
+  const budgets = useApiQuery<Budget[]>('/budgets/', { month })
+  if (!budgets.data) return null
+  const sorted = [...budgets.data].sort((a, b) => b.percentage - a.percentage)
+  return (
+    <section className="card">
+      <h2>Orçamentos do mês</h2>
+      {!sorted.length ? (
+        <Empty>
+          Nenhum orçamento definido. <Link to="/orcamentos">Definir limites</Link>
+        </Empty>
+      ) : (
+        <ul className="bars">
+          {sorted.map((b) => {
+            const name = b.category_name ?? 'Geral'
+            return (
+              <li key={b.id}>
+                <div>
+                  <span className="grow">{name}</span>
+                  <LevelBadge level={b.level} />
+                  <span>
+                    {money(b.spent)} de {money(b.amount)}
+                  </span>
+                </div>
+                <Meter label={`Consumo de ${name}`} value={b.percentage} level={b.level} />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -61,7 +104,11 @@ export function DashboardPage() {
             <Stat
               label="Saldo atual"
               value={summary.data.total_balance}
-              note={`Previsto: ${money(summary.data.projected_balance)}`}
+              note={
+                Number(summary.data.reserved_for_goals) > 0
+                  ? `Previsto: ${money(summary.data.projected_balance)} · Livre de metas: ${money(summary.data.available_balance)}`
+                  : `Previsto: ${money(summary.data.projected_balance)}`
+              }
             />
             <Stat
               label="Receitas do mês"
@@ -71,7 +118,11 @@ export function DashboardPage() {
             <Stat
               label="Despesas do mês"
               value={summary.data.expense}
-              note={`Mês anterior: ${money(summary.data.previous.expense)}`}
+              note={
+                Number(summary.data.refunds ?? 0) > 0
+                  ? `Já descontados estornos de ${money(summary.data.refunds!)} · Mês anterior: ${money(summary.data.previous.expense)}`
+                  : `Mês anterior: ${money(summary.data.previous.expense)}`
+              }
             />
             <Stat
               label="Resultado do mês"
@@ -111,6 +162,8 @@ export function DashboardPage() {
               )}
             </section>
           </div>
+
+          <BudgetAlerts month={month} />
 
           <section className="card">
             <h2>Movimentações recentes do mês</h2>
