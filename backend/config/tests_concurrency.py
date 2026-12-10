@@ -2,11 +2,13 @@
 
 import threading
 from contextlib import contextmanager
+from datetime import timedelta
 from unittest import mock
 
 from django.db import IntegrityError, connection
 from django.test import TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Account
@@ -226,3 +228,129 @@ class UnexpectedIntegrityErrorTests(TransactionTestCase):
         )
         with self.assertRaises(IntegrityError):
             save(broken, validate=lambda: None)
+
+
+class PlanningRaceTests(TransactionTestCase):
+    """Orçamentos, metas e recorrências sob requisições simultâneas."""
+
+    def setUp(self):
+        self.user = make_user("ana@example.com")
+        self.account = Account.objects.create(
+            user=self.user, name="Corrente", type="checking"
+        )
+
+    def api_client(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        return client
+
+    def test_general_budgets_for_the_same_month(self):
+        from budgets.models import Budget
+
+        url = reverse("budget-list-create")
+        data = {"month": "2026-03", "amount": "100.00"}
+        clients = [self.api_client(), self.api_client()]
+        with validation_race(Budget):
+            responses = run_concurrently(
+                *(lambda c=c: c.post(url, data) for c in clients)
+            )
+        self.assertEqual(
+            sorted(r.status_code for r in responses), [201, 400], responses
+        )
+        rejected = next(r for r in responses if r.status_code == 400)
+        self.assertEqual(
+            rejected.data,
+            {
+                "non_field_errors": [
+                    "Já existe um orçamento para esta categoria neste mês."
+                ]
+            },
+        )
+        self.assertEqual(Budget.objects.count(), 1)
+
+    def test_simultaneous_withdrawals_cannot_exceed_accumulated(self):
+        from goals.models import Goal, GoalContribution
+
+        self.account.initial_balance = "1000.00"
+        self.account.save()
+        goal = Goal.objects.create(
+            user=self.user, name="Viagem", account=self.account, target_amount="500"
+        )
+        GoalContribution.objects.create(goal=goal, amount="100.00", date="2026-03-01")
+        url = reverse("goal-contributions", args=[goal.pk])
+        data = {"amount": "-60.00", "date": "2026-03-10"}
+        responses = run_concurrently(
+            *(lambda: self.api_client().post(url, data) for _ in range(4))
+        )
+        self.assertEqual(sorted(r.status_code for r in responses), [201, 400, 400, 400])
+        total = sum(c.amount for c in GoalContribution.objects.filter(goal=goal))
+        self.assertEqual(str(total), "40.00")
+
+    def test_simultaneous_contributions_cannot_reserve_the_same_money(self):
+        from goals.models import Goal
+
+        self.account.initial_balance = "100.00"
+        self.account.save()
+        goals = [
+            Goal.objects.create(
+                user=self.user, name=name, account=self.account, target_amount="500"
+            )
+            for name in ("A", "B", "C", "D")
+        ]
+        responses = run_concurrently(
+            *(
+                lambda g=g: self.api_client().post(
+                    reverse("goal-contributions", args=[g.pk]),
+                    {"amount": "60.00", "date": "2026-03-10"},
+                )
+                for g in goals
+            )
+        )
+        self.assertEqual(sorted(r.status_code for r in responses), [201, 400, 400, 400])
+        self.assertEqual(
+            str(sum(c.amount for g in goals for c in g.contributions.all())), "60.00"
+        )
+
+    def test_simultaneous_refunds_cannot_exceed_the_purchase(self):
+        purchase = create_transaction(
+            user=self.user,
+            account=self.account,
+            type="expense",
+            description="Compra",
+            amount="100.00",
+            transaction_date=local(2026, 3, 10),
+        )
+        url = reverse("transaction-refund", args=[purchase.pk])
+        data = {"amount": "60.00", "transaction_date": local(2026, 3, 12).isoformat()}
+        responses = run_concurrently(
+            *(lambda: self.api_client().post(url, data) for _ in range(4))
+        )
+        self.assertEqual(sorted(r.status_code for r in responses), [201, 400, 400, 400])
+        self.assertEqual(purchase.refunds.count(), 1)
+
+    def test_simultaneous_generation_creates_each_occurrence_once(self):
+        from recurrences.models import RecurringTransaction
+
+        today = timezone.localdate()
+        rule = RecurringTransaction.objects.create(
+            user=self.user,
+            account=self.account,
+            type="expense",
+            description="Café",
+            amount="5.00",
+            frequency="daily",
+            start_date=today - timedelta(days=9),
+            next_occurrence=today - timedelta(days=9),
+        )
+        url = reverse("recurrence-generate")
+        responses = run_concurrently(
+            *(lambda: self.api_client().post(url) for _ in range(4))
+        )
+        self.assertEqual([r.status_code for r in responses], [200] * 4)
+        created = [r.data["created"] for r in responses]
+        expected = 10 + 30  # 9 dias atrás até hoje + horizonte de 30 dias
+        self.assertEqual(sum(created), expected)
+        self.assertEqual(rule.occurrences.count(), expected)
+        self.assertEqual(
+            rule.occurrences.values("occurrence_date").distinct().count(), expected
+        )
