@@ -16,7 +16,7 @@ A proposta é ir além do controle convencional de receitas e despesas, oferecen
 
 - Utilizar inteligência artificial para analisar dados financeiros e gerar recomendações contextualizadas.
 
-> Orçamentos, metas e recursos de IA ainda não foram implementados. O andamento está em [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+> Os recursos de IA ainda não foram implementados. O andamento está em [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
 ## Tecnologias
 
@@ -80,6 +80,41 @@ Toda gravação passa por `config/integrity.py`. Se duas requisições simultân
 
 Os saldos não são armazenados: são calculados a partir das movimentações, o que impede divergência entre saldo e histórico. Apenas movimentações realizadas entram no saldo atual; o previsto inclui as pendentes. Os indicadores usam o fuso de `TIME_ZONE`, e o saldo total considera somente contas ativas.
 
+## Regras financeiras
+
+**Situação das movimentações.** Só realizadas e pendentes afetam valores.
+
+| Situação | Saldo atual | Saldo previsto | Relatórios e orçamentos |
+|---|---|---|---|
+| Realizada | entra | entra | entra como gasto ou receita |
+| Pendente | não | entra | à parte, como valor comprometido |
+| Cancelada | não | não | não |
+
+Cancelar vale só para o que ainda não aconteceu (pendente → cancelada) e pode ser desfeito. Movimentações novas só podem nascer realizadas ou pendentes.
+
+**Estornos.** Uma despesa realizada é desfeita com um estorno: uma movimentação própria (tipo `refund`), ligada à despesa por `refund_of` e registrada em `POST /api/transactions/<id>/refund/`.
+- Entra na conta na data em que o dinheiro volta (pode ser outra conta) e pode ser parcial. Vários estornos somados não passam do valor da despesa, mesmo com requisições simultâneas.
+- Não é receita: reduz as despesas do mês em que acontece, na categoria da compra original, inclusive no orçamento. O mês da compra continua como aconteceu, então relatórios passados não mudam.
+- Pendente significa "aguardando crédito" e entra só na previsão.
+- A despesa estornada continua realizada, não pode ser excluída e não pode ter o valor reduzido abaixo do total estornado. O estorno não pode ter tipo, categoria ou despesa de origem alterados.
+- Transferências e receitas não são estornadas: registre o movimento contrário.
+
+**Orçamentos** (`budgets`). Há um limite por mês: o geral, que vale para todas as despesas, ou um por categoria de despesa. O gasto, o disponível, o comprometido e o percentual são sempre calculados a partir das movimentações. O nível fica "próximo do limite" a partir de 80% e "ultrapassado" acima de 100%, considerando tanto o realizado quanto a previsão com as pendentes. Transferências não são gasto.
+
+**Metas** (`goals`).
+- Cada meta indica a conta onde o dinheiro fica guardado. O acumulado (aportes menos resgates) é uma *reserva* do saldo dessa conta: não cria movimentação nem altera saldos, então o patrimônio nunca é contado duas vezes.
+- Só é possível reservar dinheiro real. Um aporte usa apenas o **saldo livre** da conta, que é o saldo atual (só realizadas) menos o já reservado para outras metas não canceladas.
+- Cancelar uma meta libera a reserva. Reativá-la, ou mudar a conta dela, exige saldo livre para o acumulado.
+- As contas e o dashboard mostram o reservado e o livre (`reserved_balance`, `available_balance`, `reserved_for_goals`).
+- Se o dinheiro reservado for gasto depois, a meta mantém o histórico e aparece como "reserva descoberta" (`account_shortfall`).
+- A meta é concluída automaticamente ao atingir o valor e reaberta se um resgate a deixar abaixo dele.
+- Aportes e resgates simultâneos bloqueiam a meta e a conta, então o mesmo dinheiro não é reservado duas vezes.
+- Opcionalmente, o aporte aponta para a movimentação que o originou, e cada movimentação comprova um único aporte.
+
+**Recorrências** (`recurrences`). A regra não é uma movimentação. Ela gera ocorrências, que são movimentações comuns, sempre **pendentes**: o usuário confirma cada uma quando o dinheiro se move. As ocorrências são geradas até 30 dias à frente. Isso acontece quando a regra é criada, ao abrir o app (`POST /api/recurrences/generate/`) e pelo comando `generate_recurrences`, que pode ser agendado no cron. Ocorrências não se duplicam: a regra fica bloqueada durante a geração e há uma constraint única para (regra, data). Ocorrências excluídas ou canceladas não são recriadas. Pausar interrompe a geração; ao retomar, as datas que caíram durante a pausa são puladas. Alterar a regra afeta só as próximas ocorrências. Excluir a regra remove as ocorrências futuras pendentes e mantém as demais.
+
+**Parcelamentos** (`installments`). A compra guarda o valor total e identifica a origem, mas o total não é lançado. Cada parcela é uma despesa pendente com o próprio vencimento (todo mês no mesmo dia, ou no último dia em meses mais curtos), e só ela entra em saldos, relatórios e orçamentos. Os centavos que sobram da divisão vão para as primeiras parcelas, de modo que a soma é sempre igual ao total (R$ 100,00 em 3x = 33,34 + 33,33 + 33,33). O valor e o tipo de uma parcela não podem ser editados, e ela não pode ser excluída sozinha: cancele-a ou exclua a compra. A compra só pode ser excluída se nenhuma parcela tiver sido paga.
+
 ## API
 
 O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa sessão em cookie; antes de escrever, obtenha o token em `GET /api/auth/csrf/` e envie-o no cabeçalho `X-CSRFToken`. O corpo das requisições é JSON.
@@ -92,11 +127,21 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/accounts/` e `<id>/` | GET, POST, PATCH, DELETE | Contas e saldos |
 | `/api/categories/` e `<id>/` | GET, POST, PATCH, DELETE | Categorias |
 | `/api/transactions/` e `<id>/` | GET, POST, PATCH, DELETE | Movimentações |
+| `/api/transactions/<id>/refund/` | POST | Estorno total ou parcial de uma despesa |
 | `/api/dashboard/summary/` | GET `?month=AAAA-MM` | Totais do mês e saldos |
 | `/api/dashboard/by-category/` | GET `?month=&type=` | Totais por categoria |
 | `/api/dashboard/monthly/` | GET `?months=&until=` | Evolução mensal |
+| `/api/budgets/` e `<id>/` | GET `?month=`, POST, PATCH, DELETE | Orçamentos com consumo |
+| `/api/budgets/copy/` | POST | Copia os orçamentos do mês anterior |
+| `/api/goals/` e `<id>/` | GET, POST, PATCH, DELETE | Metas e progresso |
+| `/api/goals/<id>/contributions/` e `<id>/` | GET, POST, DELETE | Aportes e resgates |
+| `/api/recurrences/` e `<id>/` | GET, POST, PATCH, DELETE | Regras de recorrência |
+| `/api/recurrences/<id>/pause/`, `resume/` | POST | Pausar e retomar |
+| `/api/recurrences/generate/` | POST | Gera as ocorrências devidas |
+| `/api/installments/` e `<id>/` | GET, POST, DELETE | Compras parceladas e parcelas |
+| `/api/installments/<id>/cancel/` | POST | Cancela as parcelas pendentes |
 
-A listagem de movimentações é paginada (`page`, `page_size`) e aceita `date_from`, `date_to`, `type`, `status`, `account`, `category`, `search` e `ordering`.
+A listagem de movimentações é paginada (`page`, `page_size`) e aceita `date_from`, `date_to`, `type`, `status`, `account`, `category`, `recurrence`, `installment_purchase`, `search` e `ordering`.
 
 ## Preparação para o agente de IA
 
@@ -105,5 +150,7 @@ Um agente futuro deve usar `services` e `selectors` (ou a API), sempre em nome d
 ## Produção
 
 Com `DEBUG=False`, cookies seguros, redirecionamento HTTPS e HSTS são ativados. Defina `ALLOWED_HOSTS` e `CSRF_TRUSTED_ORIGINS`, rode `python manage.py check --deploy` e sirva a API e o build do frontend (`frontend/dist`) sob a mesma origem.
+
+Agende `python manage.py generate_recurrences` (por exemplo, diariamente no cron) para lançar as ocorrências mesmo de usuários que não abrirem o app.
 
 O limite de tentativas de login usa o cache em memória, que é separado por processo. Com vários workers, configure um cache compartilhado.
