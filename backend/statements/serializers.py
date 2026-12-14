@@ -5,6 +5,8 @@ from rest_framework import serializers
 from accounts.models import Account
 from categories.models import Category
 from config.fields import OwnedRelatedField
+from reports.serializers import MonthField
+from transactions.models import Transaction
 
 from . import ofx, services
 
@@ -31,8 +33,26 @@ class LineSerializer(serializers.Serializer):
     description = serializers.CharField(max_length=ofx.MAX_DESCRIPTION)
 
 
+class MatchSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    description = serializers.CharField()
+    date = serializers.DateField()
+    status = serializers.ChoiceField(choices=Transaction.Status.choices)
+
+
+class InvoiceSuggestionSerializer(serializers.Serializer):
+    card = serializers.IntegerField()
+    card_name = serializers.CharField()
+    month = MonthField()
+
+
 class PreviewLineSerializer(LineSerializer):
     status = serializers.ChoiceField(choices=services.LINE_STATUSES)
+    suggested_action = serializers.ChoiceField(choices=services.ACTIONS)
+    match = MatchSerializer(allow_null=True)
+    invoice = InvoiceSuggestionSerializer(allow_null=True)
+    suggested_category = serializers.IntegerField(allow_null=True)
+    suggested_account = serializers.IntegerField(allow_null=True)
 
 
 class PreviewResponseSerializer(serializers.Serializer):
@@ -40,7 +60,14 @@ class PreviewResponseSerializer(serializers.Serializer):
 
 
 class ImportLineSerializer(LineSerializer):
+    """Uma linha e o que fazer com ela; os demais campos dependem da ação."""
+
+    action = serializers.ChoiceField(choices=services.ACTIONS, default=services.CREATE)
     category = OwnedRelatedField(Category, required=False, allow_null=True)
+    transaction = OwnedRelatedField(Transaction, required=False, allow_null=True)
+    counterpart = OwnedRelatedField(Account, required=False, allow_null=True)
+    card = OwnedRelatedField(Account, required=False, allow_null=True)
+    month = MonthField(required=False, allow_null=True)
 
 
 class ImportRequestSerializer(serializers.Serializer):
@@ -50,4 +77,5 @@ class ImportRequestSerializer(serializers.Serializer):
 
 class ImportResultSerializer(serializers.Serializer):
     created = serializers.IntegerField()
+    matched = serializers.IntegerField()
     skipped = serializers.IntegerField()

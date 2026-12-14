@@ -169,7 +169,9 @@ SPECTACULAR_SETTINGS = {
         "BudgetLevelEnum": "budgets.selectors.Level.CHOICES",
         "InvoiceStatusEnum": "accounts.invoices.STATUSES",
         "StatementLineStatusEnum": "statements.services.LINE_STATUSES",
+        "StatementActionEnum": "statements.services.ACTIONS",
         "TransactionTypeEnum": "transactions.models.Transaction.Type",
+        "TransactionStatusEnum": "transactions.models.Transaction.Status",
         "CategoryTypeEnum": "categories.models.Category.Type",
     },
 }

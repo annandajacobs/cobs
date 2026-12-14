@@ -97,6 +97,11 @@ class Transaction(models.Model):
     invoice_month = models.DateField("mês da fatura", null=True, blank=True)
     # Identificador da linha do extrato importado; vazio no que foi digitado.
     external_id = models.CharField("id no extrato", max_length=160, blank=True)
+    # Uma transferência aparece nos extratos das duas contas: este é o
+    # identificador no extrato da conta de destino.
+    destination_external_id = models.CharField(
+        "id no extrato de destino", max_length=160, blank=True
+    )
     # Origem automática: regra de recorrência ou compra parcelada.
     recurrence = models.ForeignKey(
         "recurrences.RecurringTransaction",
@@ -166,6 +171,11 @@ class Transaction(models.Model):
                 fields=["account", "external_id"],
                 condition=~Q(external_id=""),
                 name="unique_external_id_per_account",
+            ),
+            models.UniqueConstraint(
+                fields=["destination_account", "destination_external_id"],
+                condition=~Q(destination_external_id=""),
+                name="unique_external_id_per_destination",
             ),
             # Cada ocorrência de uma regra e cada parcela existem uma única vez.
             models.UniqueConstraint(

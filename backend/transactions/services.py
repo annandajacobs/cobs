@@ -269,6 +269,8 @@ def update_transaction(*, transaction, **changes):
         # O identificador do extrato só vale na conta em que foi importado.
         if changed("account"):
             transaction.external_id = ""
+        if changed("destination_account"):
+            transaction.destination_external_id = ""
 
         newly_assigned = set()
         for field, value in changes.items():

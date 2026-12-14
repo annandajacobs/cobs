@@ -5,6 +5,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from django.urls import reverse
 
+from accounts.models import Account
+from categories.models import Category
 from config.testing import FinanceTestCase, local
 from transactions.models import Transaction
 
@@ -142,19 +144,17 @@ class PreviewTests(ImportTestCase):
         lines = self.lines_of(
             statement(line("-45.90"), line("-45.90", fitid="A2", memo="Outro"))
         )
-        self.assertEqual(
-            [item["status"] for item in lines], ["possible_duplicate", "new"]
-        )
+        self.assertEqual([item["status"] for item in lines], ["match", "new"])
 
     def test_flags_transfers_in_both_directions(self):
         self.transaction("transfer", "30.00", destination_account=self.savings)
         out = self.lines_of(statement(line("-30.00")))
         into = self.lines_of(statement(line("30.00")), self.savings)
-        self.assertEqual(out[0]["status"], "possible_duplicate")
-        self.assertEqual(into[0]["status"], "possible_duplicate")
+        self.assertEqual(out[0]["status"], "match")
+        self.assertEqual(into[0]["status"], "match")
 
-    def test_other_day_or_direction_is_not_a_duplicate(self):
-        self.transaction("expense", "45.90", transaction_date=local(2026, 3, 9))
+    def test_distant_day_or_other_direction_is_not_a_match(self):
+        self.transaction("expense", "45.90", transaction_date=local(2026, 3, 1))
         self.transaction("income", "45.90")
         self.assertEqual(self.lines_of(statement(line("-45.90")))[0]["status"], "new")
 
@@ -194,7 +194,7 @@ class ImportTests(ImportTestCase):
         lines[0]["category"] = self.food.pk
         response = self.confirm(lines)
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data, {"created": 2, "skipped": 0})
+        self.assertEqual(response.data, {"created": 2, "matched": 0, "skipped": 0})
         expense = Transaction.objects.get(type="expense")
         self.assertEqual(
             (expense.status, expense.category, expense.description),
@@ -207,7 +207,9 @@ class ImportTests(ImportTestCase):
         self.confirm(lines)
         again = self.lines_of(self.content)
         self.assertEqual({item["status"] for item in again}, {"imported"})
-        self.assertEqual(self.confirm(lines).data, {"created": 0, "skipped": 2})
+        self.assertEqual(
+            self.confirm(lines).data, {"created": 0, "matched": 0, "skipped": 2}
+        )
         self.assertEqual(Transaction.objects.count(), 2)
 
     def test_overlapping_period_only_adds_the_new_lines(self):
@@ -249,4 +251,235 @@ class ImportTests(ImportTestCase):
         self.assertEqual(self.confirm(lines).status_code, 400)
         del lines[0]["category"]
         self.assertEqual(self.confirm(lines, self.other_account).status_code, 400)
+        self.assertFalse(Transaction.objects.exists())
+
+
+class MatchingTests(ImportTestCase):
+    def apply(self, content, account=None, **changes):
+        """Confirma as sugestões da prévia, como a tela faz."""
+        lines = []
+        for item in self.lines_of(content, account):
+            data = {
+                key: item[key]
+                for key in ("external_id", "date", "amount", "type", "description")
+            }
+            data["action"] = item["suggested_action"]
+            if item["match"]:
+                data["transaction"] = item["match"]["id"]
+            if item["invoice"]:
+                data.update(
+                    card=item["invoice"]["card"], month=item["invoice"]["month"]
+                )
+            if item["suggested_account"]:
+                data["counterpart"] = item["suggested_account"]
+            data["category"] = item["suggested_category"]
+            data.update(changes)
+            lines.append(data)
+        return self.confirm(lines, account)
+
+    def card(self):
+        data = {
+            "name": "Visa",
+            "type": "credit_card",
+            "credit_limit": "1000.00",
+            "closing_day": 25,
+            "due_day": 5,
+        }
+        return self.client.post(reverse("account-list-create"), data).data["id"]
+
+    def test_pending_entry_is_settled_on_the_statement_date(self):
+        bill = self.transaction(
+            "expense",
+            "120.00",
+            status="pending",
+            category=self.food,
+            transaction_date=local(2026, 3, 6),
+        )
+        content = statement(line("-120.00", memo="DEBITO AUTOMATICO"))
+        [item] = self.lines_of(content)
+        self.assertEqual(
+            (item["status"], item["match"]["id"], item["match"]["status"]),
+            ("match", bill.pk, "pending"),
+        )
+        response = self.apply(content)
+        self.assertEqual(response.data, {"created": 0, "matched": 1, "skipped": 0})
+        bill.refresh_from_db()
+        self.assertEqual(
+            (bill.status, bill.transaction_date, bill.category, bill.description),
+            ("paid", local(2026, 3, 10), self.food, "expense 120.00"),
+        )
+        self.assertEqual(Transaction.objects.count(), 1)
+        self.assertEqual(self.lines_of(content)[0]["status"], "imported")
+
+    def test_paid_entry_keeps_its_date_and_is_recognised_later(self):
+        typed = self.transaction("expense", "45.90", transaction_date=local(2026, 3, 8))
+        content = statement(line("-45.90"))
+        self.apply(content)
+        typed.refresh_from_db()
+        self.assertEqual(typed.transaction_date, local(2026, 3, 8))
+        self.assertEqual(self.balance(), "954.10")
+        self.assertEqual(self.lines_of(content)[0]["status"], "imported")
+
+    def test_pending_window_is_wider_than_the_paid_one(self):
+        day = local(2026, 3, 5)
+        self.transaction("expense", "45.90", transaction_date=day)
+        content = statement(line("-45.90"))
+        self.assertEqual(self.lines_of(content)[0]["status"], "new")
+        self.transaction("expense", "45.90", status="pending", transaction_date=day)
+        self.assertEqual(self.lines_of(content)[0]["status"], "match")
+
+    def test_each_entry_goes_to_the_closest_line(self):
+        typed = self.transaction(
+            "expense", "10.00", transaction_date=local(2026, 3, 12)
+        )
+        lines = self.lines_of(
+            statement(
+                line("-10.00", day="20260310", fitid="a"),
+                line("-10.00", day="20260312", fitid="b"),
+            )
+        )
+        self.assertEqual([item["status"] for item in lines], ["new", "match"])
+        self.assertEqual(lines[1]["match"]["id"], typed.pk)
+
+    def test_transfer_is_entered_once_for_both_statements(self):
+        out = statement(line("-200.00", memo="TED para poupança"))
+        into = statement(line("200.00", fitid="Z9", memo="TED recebida"))
+        self.apply(out, action="transfer", counterpart=self.savings.pk, category=None)
+        [item] = self.lines_of(into, self.savings)
+        self.assertEqual(item["status"], "match")
+        response = self.apply(into, self.savings)
+        self.assertEqual(response.data, {"created": 0, "matched": 1, "skipped": 0})
+        transfer = Transaction.objects.get()
+        self.assertEqual(
+            (transfer.account, transfer.destination_account),
+            (self.checking, self.savings),
+        )
+        self.assertEqual(self.lines_of(out)[0]["status"], "imported")
+        self.assertEqual(self.lines_of(into, self.savings)[0]["status"], "imported")
+
+    def test_incoming_transfer_can_be_registered_first(self):
+        into = statement(line("200.00"))
+        response = self.apply(
+            into, action="transfer", counterpart=self.savings.pk, category=None
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        transfer = Transaction.objects.get()
+        self.assertEqual(
+            (transfer.account, transfer.destination_account),
+            (self.savings, self.checking),
+        )
+        self.assertEqual(self.lines_of(into)[0]["status"], "imported")
+        out = self.lines_of(statement(line("-200.00", fitid="s")), self.savings)
+        self.assertEqual(out[0]["status"], "match")
+
+    def test_same_description_suggests_the_same_transfer(self):
+        memo = "Aplicação automática 03/03"
+        self.apply(
+            statement(line("-50.00", memo=memo)),
+            action="transfer",
+            counterpart=self.savings.pk,
+            category=None,
+        )
+        [item] = self.lines_of(
+            statement(line("-70.00", fitid="n", memo="APLICACAO AUTOMATICA 04/04"))
+        )
+        self.assertEqual(
+            (item["suggested_action"], item["suggested_account"]),
+            ("transfer", self.savings.pk),
+        )
+
+    def test_suggests_the_last_category_used_with_the_description(self):
+        other = Category.objects.create(user=self.user, name="Casa", type="expense")
+        for day, category in ((1, self.food), (2, other)):
+            self.transaction(
+                "expense",
+                "1.00",
+                category=category,
+                description="Mercado Central",
+                transaction_date=local(2026, 1, day),
+            )
+        content = statement(
+            line("-45.90", memo="MERCADO CENTRAL 0042"),
+            line("45.90", fitid="B", memo="Mercado Central"),
+        )
+        expense, income = self.lines_of(content)
+        self.assertEqual(expense["suggested_category"], other.pk)
+        self.assertIsNone(income["suggested_category"])
+        other.is_active = False
+        other.save()
+        self.assertEqual(self.lines_of(content)[0]["suggested_category"], self.food.pk)
+
+    def test_statement_line_pays_the_invoice(self):
+        card = self.card()
+        self.transaction("expense", "300.00", account=Account.objects.get(pk=card))
+        content = statement(line("-300.00", day="20260405", memo="PAGTO FATURA"))
+        [item] = self.lines_of(content)
+        self.assertEqual(
+            (item["suggested_action"], item["invoice"]["card"]), ("invoice", card)
+        )
+        self.assertEqual(item["invoice"]["month"], "2026-03")
+        response = self.apply(content)
+        self.assertEqual(response.status_code, 201, response.data)
+        payment = Transaction.objects.get(type="transfer")
+        self.assertEqual(payment.invoice_month, date(2026, 3, 1))
+        self.assertEqual(self.balance(), "700.00")
+        self.assertEqual(self.lines_of(content)[0]["status"], "imported")
+
+    def test_invoice_paid_in_the_app_is_matched_instead(self):
+        card = self.card()
+        self.transaction("expense", "300.00", account=Account.objects.get(pk=card))
+        self.client.post(
+            reverse("account-invoice-pay", args=[card, "2026-03"]),
+            {
+                "account": self.checking.pk,
+                "payment_date": local(2026, 4, 5).isoformat(),
+            },
+        )
+        [item] = self.lines_of(statement(line("-300.00", day="20260406")))
+        self.assertEqual(item["status"], "match")
+        self.assertIsNone(item["invoice"])
+
+    def test_partial_value_does_not_pay_the_invoice(self):
+        card = self.card()
+        self.transaction("expense", "300.00", account=Account.objects.get(pk=card))
+        content = statement(line("-100.00", day="20260405"))
+        self.assertEqual(self.lines_of(content)[0]["suggested_action"], "create")
+        response = self.apply(content, action="invoice", card=card, month="2026-03")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Transaction.objects.filter(type="transfer").exists())
+
+    def test_server_rechecks_the_chosen_entry(self):
+        other_amount = self.transaction("expense", "99.00")
+        incoming = self.transaction("income", "45.90")
+        foreign = self.transaction(
+            "expense", "45.90", user=self.other_user, account=self.other_account
+        )
+        content = statement(line("-45.90"))
+        for target in (other_amount, incoming, foreign):
+            response = self.apply(
+                content, action="match", transaction=target.pk, category=None
+            )
+            self.assertEqual(response.status_code, 400, target)
+        self.assertFalse(Transaction.objects.exclude(external_id="").exists())
+
+    def test_one_entry_cannot_absorb_two_lines(self):
+        typed = self.transaction("expense", "45.90")
+        response = self.apply(
+            statement(line("-45.90"), line("-45.90", fitid="b")),
+            action="match",
+            transaction=typed.pk,
+            category=None,
+        )
+        self.assertEqual(response.status_code, 400)
+        typed.refresh_from_db()
+        self.assertEqual(typed.external_id, "")
+
+    def test_counterpart_must_be_another_own_account(self):
+        card = self.card()
+        content = statement(line("-10.00"))
+        for pk in (self.checking.pk, self.other_account.pk, card):
+            response = self.apply(
+                content, action="transfer", counterpart=pk, category=None
+            )
+            self.assertEqual(response.status_code, 400, pk)
         self.assertFalse(Transaction.objects.exists())
