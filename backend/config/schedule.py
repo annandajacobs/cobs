@@ -73,3 +73,33 @@ def split_amount(total, parts):
 def local_noon(day):
     """Meio-dia no fuso local: a data não muda ao converter para outros fusos."""
     return timezone.make_aware(datetime(day.year, day.month, day.day, 12))
+
+
+def first_of_month(day):
+    return day.replace(day=1)
+
+
+def invoice_month(day, closing_day):
+    """Mês de referência da fatura que recebe uma compra feita em `day`.
+
+    A fatura é identificada pelo mês em que fecha. Compras até o dia do
+    fechamento (inclusive) entram na fatura que fecha naquele mês; as seguintes,
+    na fatura do mês seguinte.
+    """
+    month = first_of_month(day)
+    return month if day.day <= closing_day else add_months(month, 1)
+
+
+def closing_date(month, closing_day):
+    """Dia em que a fatura de `month` fecha (o fechamento vai de 1 a 28)."""
+    return date(month.year, month.month, closing_day)
+
+
+def due_date(month, closing_day, due_day):
+    """Vencimento da fatura de `month`.
+
+    Se o dia de vencimento é posterior ao fechamento, vence no mesmo mês;
+    caso contrário, no mês seguinte (fecha dia 25, vence dia 5 do mês seguinte).
+    """
+    base = month if due_day > closing_day else add_months(month, 1)
+    return date(base.year, base.month, due_day)

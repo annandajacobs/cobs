@@ -166,6 +166,7 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "ENUM_NAME_OVERRIDES": {
         "BudgetLevelEnum": "budgets.selectors.Level.CHOICES",
+        "InvoiceStatusEnum": "accounts.invoices.STATUSES",
         "TransactionTypeEnum": "transactions.models.Transaction.Type",
     },
 }

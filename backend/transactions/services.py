@@ -13,10 +13,14 @@ despesa original, de modo que relatórios de meses anteriores não mudam.
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db import transaction as db
 from django.db.models import Sum
+from django.utils import timezone
 
-from config import integrity
+from accounts.models import Account
+from accounts.selectors import accounts_for
+from config import integrity, schedule
 
 from .models import Transaction
 
@@ -48,6 +52,10 @@ INSTALLMENT_DELETE = (
     "Parcelas não podem ser excluídas individualmente. "
     "Cancele a parcela ou exclua a compra parcelada."
 )
+PAYMENT_LOCKED = (
+    "O pagamento de uma fatura não muda de tipo nem de cartão. "
+    "Exclua o pagamento e registre outro."
+)
 REFUND_LOCKED = "O tipo, a categoria e a despesa de origem de um estorno não mudam."
 HAS_REFUNDS = "Esta despesa possui estornos. Exclua ou cancele os estornos antes."
 REFUND_EXCEEDS = "O total estornado não pode ultrapassar o valor da despesa."
@@ -78,21 +86,80 @@ def ensure_active(instance, fields=None):
         raise ValidationError(errors)
 
 
-def _validate_and_save(transaction, newly_assigned):
+def _assign_invoice(transaction):
+    """Define a fatura de uma compra ou estorno no cartão a partir da data.
+
+    Não sobrescreve uma fatura já definida (parcelas e pagamentos a informam).
+    """
+    if transaction.invoice_month is not None or not transaction.account_id:
+        return
+    account = transaction.account
+    if account.is_card and transaction.type in (Type.EXPENSE, Type.REFUND):
+        day = timezone.localtime(transaction.transaction_date).date()
+        transaction.invoice_month = schedule.invoice_month(day, account.closing_day)
+
+
+def _limit_usage(transaction):
+    """(cartão, valor) que a movimentação consome do limite; ou (None, 0)."""
+    if (
+        transaction.account_id
+        and transaction.type == Type.EXPENSE
+        and transaction.status in Transaction.EFFECTIVE_STATUSES
+        and transaction.account.is_card
+    ):
+        return transaction.account_id, transaction.amount
+    return None, Decimal("0")
+
+
+def ensure_limit(account, amount, field="amount"):
+    """Bloqueia o cartão e confere se `amount` cabe no limite disponível.
+
+    A compra consome o limite inteiro (parcelas futuras incluídas) até a fatura
+    ser paga. Deve ser chamada dentro de uma transação, para que compras
+    simultâneas não usem o mesmo limite duas vezes.
+    """
+    Account.objects.select_for_update().filter(pk=account.pk).first()
+    available = accounts_for(account.user).get(pk=account.pk).available_limit
+    if amount > available:
+        shown = f"{max(available, 0):.2f}".replace(".", ",")
+        raise ValidationError(
+            {field: f"Limite insuficiente em {account.name}: disponível R$ {shown}."}
+        )
+
+
+def _validate_and_save(transaction, newly_assigned, previous_usage=None):
+    """`previous_usage`: (cartão, valor) antes da edição; None não confere limite."""
+
     # As CheckConstraints repetem clean(); o banco continua a aplicá-las.
     def validate():
         transaction.full_clean(validate_constraints=False)
 
+    _assign_invoice(transaction)
     validate()
 
     # Registros inativos não recebem novos vínculos, mas movimentações antigas
     # continuam editáveis.
     ensure_active(transaction, newly_assigned)
 
-    return integrity.save(transaction, validate=validate)
+    # Só o aumento do uso do limite é conferido: reduzir ou manter nunca trava
+    # (inclusive com o limite do cartão reduzido depois).
+    card, usage = _limit_usage(transaction)
+    previous_card, previous = previous_usage or (None, Decimal("0"))
+    increase = usage - (previous if card == previous_card else Decimal("0"))
+    if previous_usage is None or increase <= 0:
+        return integrity.save(transaction, validate=validate)
+    with db.atomic():
+        ensure_limit(transaction.account, increase)
+        # Dentro de uma transação externa, as chaves estrangeiras seriam
+        # conferidas só no commit, fora do tratamento de integridade.
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        return integrity.save(transaction, validate=validate)
 
 
-def create_transaction(*, user, **data):
+def create_transaction(*, user, check_limit=True, **data):
+    """Cria uma movimentação. `check_limit=False` é para lançamentos gerados
+    automaticamente (recorrências), que não devem travar por falta de limite."""
     transaction = Transaction(user=user, **data)
     if transaction.type == Type.REFUND:
         raise ValidationError(
@@ -102,7 +169,8 @@ def create_transaction(*, user, **data):
         raise ValidationError(
             {"status": "Novas movimentações devem ser realizadas ou pendentes."}
         )
-    return _validate_and_save(transaction, set(_INACTIVE_MESSAGES))
+    previous = (None, Decimal("0")) if check_limit else None
+    return _validate_and_save(transaction, set(_INACTIVE_MESSAGES), previous)
 
 
 def _lock(original):
@@ -142,6 +210,7 @@ def refund_transaction(
             description=description or f"Estorno: {original.description}"[:200],
         )
         # A categoria vem da compra: pode estar inativa sem impedir o estorno.
+        # Estornos devolvem limite, nunca o consomem.
         return _validate_and_save(refund, {"account"})
 
 
@@ -164,7 +233,14 @@ def update_transaction(*, transaction, **changes):
     if transaction.installment_purchase_id and (changed("amount") or changed("type")):
         raise ValidationError(INSTALLMENT_LOCKED)
 
+    is_payment = (
+        transaction.type == Type.TRANSFER and transaction.invoice_month is not None
+    )
+    if is_payment and (changed("type") or changed("destination_account")):
+        raise ValidationError(PAYMENT_LOCKED)
+
     with db.atomic():
+        old_card, old_usage = _limit_usage(transaction)
         if transaction.type == Type.REFUND:
             if changed("type") or changed("category") or changed("refund_of"):
                 raise ValidationError(REFUND_LOCKED)
@@ -184,12 +260,21 @@ def update_transaction(*, transaction, **changes):
             if changes.get("amount", transaction.amount) < refunded:
                 raise ValidationError({"amount": REFUND_EXCEEDS})
 
+        # Mudar data, conta ou tipo de uma compra de cartão pode mudar a fatura;
+        # parcelas e pagamentos mantêm a fatura que receberam.
+        moves_invoice = (
+            changed("transaction_date") or changed("account") or changed("type")
+        ) and not (transaction.installment_purchase_id or is_payment)
+
         newly_assigned = set()
         for field, value in changes.items():
             if field in _INACTIVE_MESSAGES and getattr(transaction, field) != value:
                 newly_assigned.add(field)
             setattr(transaction, field, value)
-        return _validate_and_save(transaction, newly_assigned)
+        if moves_invoice:
+            transaction.invoice_month = None
+
+        return _validate_and_save(transaction, newly_assigned, (old_card, old_usage))
 
 
 def delete_transaction(*, transaction):

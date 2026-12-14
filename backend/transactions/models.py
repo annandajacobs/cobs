@@ -93,6 +93,11 @@ class Transaction(models.Model):
         null=True,
         blank=True,
     )
+    # Fatura de cartão a que a movimentação pertence (primeiro dia do mês em que
+    # a fatura fecha). Fica gravado na criação: mudar o dia de fechamento do
+    # cartão depois não move compras antigas de fatura. Despesas e estornos no
+    # cartão entram na fatura; o pagamento (transferência) aponta a que quita.
+    invoice_month = models.DateField("mês da fatura", null=True, blank=True)
     # Origem automática: regra de recorrência ou compra parcelada.
     recurrence = models.ForeignKey(
         "recurrences.RecurringTransaction",
@@ -124,7 +129,10 @@ class Transaction(models.Model):
         indexes = [
             models.Index(
                 fields=["user", "-transaction_date"], name="transaction_user_date_idx"
-            )
+            ),
+            models.Index(
+                fields=["account", "invoice_month"], name="transaction_invoice_idx"
+            ),
         ]
         constraints = [
             models.CheckConstraint(
@@ -231,5 +239,43 @@ class Transaction(models.Model):
         elif self.refund_of_id:
             errors["refund_of"] = "Apenas estornos se referem a outra despesa."
 
+        errors.update(self._card_errors(errors))
+
         if errors:
             raise ValidationError(errors)
+
+    def _card_errors(self, existing):
+        """Regras de cartão de crédito: só gasta, estorna e é pago por fatura."""
+        errors = {}
+        account = self.account if self.account_id else None
+        destination = self.destination_account if self.destination_account_id else None
+        if account is not None and account.is_card and "account" not in existing:
+            if self.type == self.Type.INCOME:
+                errors["type"] = (
+                    "Cartões de crédito recebem despesas, estornos e pagamentos "
+                    "de fatura, não receitas."
+                )
+            elif self.type == self.Type.TRANSFER:
+                errors["account"] = (
+                    "Não é possível transferir a partir de um cartão de crédito. "
+                    "Use uma despesa no cartão."
+                )
+
+        if self.invoice_month is not None:
+            on_card_charge = (
+                self.type in (self.Type.EXPENSE, self.Type.REFUND)
+                and account is not None
+                and account.is_card
+            )
+            on_payment = (
+                self.type == self.Type.TRANSFER
+                and destination is not None
+                and destination.is_card
+            )
+            if not (on_card_charge or on_payment):
+                errors["invoice_month"] = (
+                    "Apenas compras no cartão e pagamentos de fatura têm fatura."
+                )
+            elif self.invoice_month.day != 1:
+                errors["invoice_month"] = "O mês da fatura deve ser o primeiro dia."
+        return errors

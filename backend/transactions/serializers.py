@@ -46,6 +46,7 @@ class TransactionSerializer(serializers.ModelSerializer):
             "amount",
             "transaction_date",
             "status",
+            "invoice_month",
             "recurrence",
             "occurrence_date",
             "installment_purchase",
@@ -59,6 +60,7 @@ class TransactionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "invoice_month",
             "recurrence",
             "occurrence_date",
             "installment_purchase",

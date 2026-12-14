@@ -6,6 +6,11 @@ despesa comum, pendente, com vencimento mensal a partir da primeira data
 que sobram da divisão vão para as primeiras parcelas, de modo que a soma das
 parcelas é sempre exatamente o valor total.
 
+Em cartão de crédito, `first_due_date` é a data da compra: a parcela 1 entra na
+fatura em que a compra cai e cada parcela seguinte, na fatura do mês seguinte.
+O total da compra consome o limite do cartão de uma vez e é liberado conforme
+as faturas são pagas.
+
 O total nunca entra em saldos ou relatórios: só as parcelas, uma a uma, quando
 pagas (saldo atual) ou previstas (saldo previsto e orçamentos do mês).
 """
@@ -34,7 +39,16 @@ def create_purchase(*, user, **data):
                 )
             }
         )
+    card = purchase.account if purchase.account.is_card else None
+    first_invoice = (
+        schedule.invoice_month(purchase.first_due_date, card.closing_day)
+        if card
+        else None
+    )
     with db.atomic():
+        if card:
+            # Mensagem sobre o total da compra, não sobre uma parcela.
+            transactions.ensure_limit(card, purchase.total_amount, "total_amount")
         purchase.save()
         for number, amount in enumerate(amounts, start=1):
             due = schedule.add_months(purchase.first_due_date, number - 1)
@@ -51,6 +65,9 @@ def create_purchase(*, user, **data):
                 status=Status.PENDING,
                 installment_purchase=purchase,
                 installment_number=number,
+                invoice_month=(
+                    schedule.add_months(first_invoice, number - 1) if card else None
+                ),
             )
     return purchase
 

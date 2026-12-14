@@ -64,6 +64,10 @@ def _check_account(goal, newly_assigned):
         raise ValidationError({"account": ACCOUNT_REQUIRED})
     if newly_assigned and not goal.account.is_active:
         raise ValidationError({"account": "Não é possível utilizar uma conta inativa."})
+    if newly_assigned and goal.account.is_card:
+        raise ValidationError(
+            {"account": "Cartões de crédito não guardam dinheiro de metas."}
+        )
 
 
 def create_goal(*, user, **data):

@@ -354,3 +354,50 @@ class PlanningRaceTests(TransactionTestCase):
         self.assertEqual(
             rule.occurrences.values("occurrence_date").distinct().count(), expected
         )
+
+    def card(self):
+        return Account.objects.create(
+            user=self.user,
+            name="Visa",
+            type="credit_card",
+            credit_limit="100.00",
+            closing_day=25,
+            due_day=5,
+        )
+
+    def test_simultaneous_purchases_cannot_use_the_same_limit(self):
+        card = self.card()
+        data = {
+            "account": card.pk,
+            "type": "expense",
+            "description": "Compra",
+            "amount": "60.00",
+            "transaction_date": local(2026, 3, 10).isoformat(),
+        }
+        url = reverse("transaction-list-create")
+        responses = run_concurrently(
+            *(lambda: self.api_client().post(url, data) for _ in range(4))
+        )
+        self.assertEqual(sorted(r.status_code for r in responses), [201, 400, 400, 400])
+        self.assertEqual(card.transactions.count(), 1)
+
+    def test_simultaneous_payments_pay_the_invoice_once(self):
+        card = self.card()
+        create_transaction(
+            user=self.user,
+            account=card,
+            type="expense",
+            description="Compra",
+            amount="80.00",
+            transaction_date=local(2026, 3, 10),
+        )
+        url = reverse("account-invoice-pay", args=[card.pk, "2026-03"])
+        data = {
+            "account": self.account.pk,
+            "payment_date": local(2026, 4, 5).isoformat(),
+        }
+        responses = run_concurrently(
+            *(lambda: self.api_client().post(url, data) for _ in range(4))
+        )
+        self.assertEqual(sorted(r.status_code for r in responses), [201, 400, 400, 400])
+        self.assertEqual(Transaction.objects.filter(type="transfer").count(), 1)

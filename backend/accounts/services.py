@@ -16,9 +16,19 @@ def create_account(*, user, **data):
     return integrity.save(account, validate=account.full_clean)
 
 
+CARD_TYPE_LOCKED = (
+    "Uma conta com movimentações não pode virar cartão de crédito nem deixar de ser."
+)
+
+
 def update_account(*, account, **changes):
+    was_card = account.is_card
     for field, value in changes.items():
         setattr(account, field, value)
+    if account.is_card != was_card and (
+        account.transactions.exists() or account.received_transfers.exists()
+    ):
+        raise ValidationError({"type": CARD_TYPE_LOCKED})
     account.full_clean()
     return integrity.save(account, validate=account.full_clean)
 

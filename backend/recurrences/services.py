@@ -88,6 +88,7 @@ def generate(rule, until=None):
             created.append(
                 transactions.create_transaction(
                     user=rule.user,
+                    check_limit=False,
                     status=Transaction.Status.PENDING,
                     transaction_date=schedule.local_noon(day),
                     recurrence=rule,
