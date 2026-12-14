@@ -52,6 +52,14 @@ As regras estão em [README.md](README.md#regras-financeiras).
 | Pagamento da fatura como transferência (sem dupla contagem) | Concluído |
 | Telas de cartão, faturas e pagamento | Concluído |
 
+## Importação de extratos
+
+| Item | Status |
+|---|---|
+| OFX em contas (exceto cartão), com prévia e sem duplicar | Concluído |
+| Conciliação com pendentes, faturas e transferências; categorias sugeridas | Pendente |
+| OFX de cartão e CSV | Pendente |
+
 ## Verificação
 
 - Backend: testes da API, das regras de negócio e de concorrência real no
@@ -80,6 +88,8 @@ As regras estão em [README.md](README.md#regras-financeiras).
 - Contas trazem `credit_limit`, `closing_day`, `due_day`, `used_limit` e
   `available_limit` (nulos fora de cartões). Movimentações trazem
   `invoice_month`. Novas rotas de faturas em `/api/accounts/<id>/invoices/`.
+- Novas rotas `/api/imports/ofx/preview/` (única que aceita `multipart`) e
+  `/api/imports/ofx/`.
 - Metas exigem `account`. Contas trazem `reserved_balance` e
   `available_balance`; o resumo traz `reserved_for_goals` e
   `available_balance`.

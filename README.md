@@ -123,6 +123,12 @@ Cancelar vale só para o que ainda não aconteceu (pendente → cancelada) e pod
 - **Restrições.** Cartões não recebem receitas, não transferem dinheiro e não guardam metas. Uma conta com movimentações não vira cartão (nem deixa de ser).
 - **Saldo.** O saldo do cartão é a dívida (negativo) e entra no patrimônio e no saldo livre; use `used_limit` e `available_limit` para o limite.
 
+**Importação de extrato** (`statements`). Contas que não são cartão importam arquivos OFX (1.x e 2.x, UTF-8 ou Windows-1252, até 2 MB e 2000 lançamentos) em duas etapas: a prévia lê o arquivo sem gravar nada, e a confirmação cria as linhas escolhidas como movimentações realizadas, todas ou nenhuma. Valores positivos viram receitas e negativos, despesas.
+
+- **Sem repetição.** Cada linha guarda um `external_id` (FITID, data e valor), único por conta. Reimportar o arquivo, ou um período que se sobrepõe, não duplica. Excluir a movimentação permite importá-la de novo.
+- **Possível duplicata.** Uma linha com o mesmo dia, valor e sentido de um lançamento manual (inclusive transferência) vem desmarcada.
+- **Ainda não faz.** Não concilia com recorrências e parcelas em outra data, não reconhece o pagamento de fatura (use "Pagar fatura"), não une a transferência que aparece nos extratos de duas contas, não sugere categorias e não importa fatura de cartão nem CSV.
+
 ## API
 
 O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa sessão em cookie; antes de escrever, obtenha o token em `GET /api/auth/csrf/` e envie-o no cabeçalho `X-CSRFToken`. O corpo das requisições é JSON.
@@ -151,6 +157,8 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/recurrences/generate/` | POST | Gera as ocorrências devidas |
 | `/api/installments/` e `<id>/` | GET, POST, DELETE | Compras parceladas e parcelas |
 | `/api/installments/<id>/cancel/` | POST | Cancela as parcelas pendentes |
+| `/api/imports/ofx/preview/` | POST (`multipart`) | Lê um extrato OFX sem gravar |
+| `/api/imports/ofx/` | POST | Importa as linhas escolhidas |
 
 A listagem de movimentações é paginada (`page`, `page_size`) e aceita `date_from`, `date_to`, `type`, `status`, `account`, `category`, `recurrence`, `installment_purchase`, `search` e `ordering`.
 
