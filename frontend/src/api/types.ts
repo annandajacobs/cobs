@@ -70,6 +70,16 @@ export interface InvoiceDetail extends Invoice {
   payments: Transaction[]
 }
 
+export interface StatementLine {
+  external_id: string
+  /** AAAA-MM-DD */
+  date: string
+  amount: string
+  type: 'income' | 'expense'
+  description: string
+  status: 'new' | 'imported' | 'possible_duplicate'
+}
+
 export interface Category {
   id: number
   name: string

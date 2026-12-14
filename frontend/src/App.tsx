@@ -30,6 +30,10 @@ const InvoicesPage = lazy(() =>
   import('./pages/InvoicesPage').then((m) => ({ default: m.InvoicesPage })),
 )
 
+const ImportPage = lazy(() =>
+  import('./pages/ImportPage').then((m) => ({ default: m.ImportPage })),
+)
+
 const deferred = (page: ReactNode) => <Suspense fallback={<Loading />}>{page}</Suspense>
 
 function App() {
@@ -50,6 +54,7 @@ function App() {
       <Route element={<Layout />}>
         <Route index element={<DashboardPage />} />
         <Route path="movimentacoes" element={<TransactionsPage />} />
+        <Route path="movimentacoes/importar" element={deferred(<ImportPage />)} />
         <Route path="contas" element={<AccountsPage />} />
         <Route path="contas/:id/faturas" element={deferred(<InvoicesPage />)} />
         <Route path="categorias" element={<CategoriesPage />} />

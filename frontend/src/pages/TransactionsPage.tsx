@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { parseApiError } from '../api/client'
 import { useAccounts, useApiQuery, useCategories, useChange } from '../api/hooks'
 import {
@@ -68,9 +69,12 @@ export function TransactionsPage() {
     <>
       <header className="page-header">
         <h1>Movimentações</h1>
-        <button type="button" className="primary" onClick={() => setEditing('new')}>
-          Nova movimentação
-        </button>
+        <div className="actions">
+          <Link to="/movimentacoes/importar">Importar extrato</Link>
+          <button type="button" className="primary" onClick={() => setEditing('new')}>
+            Nova movimentação
+          </button>
+        </div>
       </header>
 
       <div className="filters">
