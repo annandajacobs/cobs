@@ -34,6 +34,10 @@ const ImportPage = lazy(() =>
   import('./pages/ImportPage').then((m) => ({ default: m.ImportPage })),
 )
 
+const AssistantPage = lazy(() =>
+  import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })),
+)
+
 const deferred = (page: ReactNode) => <Suspense fallback={<Loading />}>{page}</Suspense>
 
 function App() {
@@ -62,6 +66,7 @@ function App() {
         <Route path="metas" element={deferred(<GoalsPage />)} />
         <Route path="recorrencias" element={deferred(<RecurrencesPage />)} />
         <Route path="parcelamentos" element={deferred(<InstallmentsPage />)} />
+        <Route path="assistente" element={deferred(<AssistantPage />)} />
         <Route path="perfil" element={<ProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

@@ -4,6 +4,7 @@ import {
   Gauge,
   LayoutDashboard,
   LogOut,
+  MessageCircle,
   Repeat,
   Tags,
   Target,
@@ -25,6 +26,7 @@ const LINKS = [
   { to: '/metas', label: 'Metas', icon: Target },
   { to: '/recorrencias', label: 'Recorrências', icon: Repeat },
   { to: '/parcelamentos', label: 'Parcelamentos', icon: CreditCard },
+  { to: '/assistente', label: 'Assistente', icon: MessageCircle },
   { to: '/perfil', label: 'Perfil', icon: User },
 ]
 
