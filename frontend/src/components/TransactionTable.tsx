@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { STATUSES, type Transaction } from '../api/types'
-import { money, shortDate } from '../lib/format'
+import { money, monthLabel, shortDate } from '../lib/format'
 
 const SIGN = { income: '+', expense: '−', transfer: '', refund: '+' } as const
 
@@ -38,6 +38,9 @@ export function TransactionTable({
               <td>
                 {t.account_name}
                 {t.destination_account_name && ` → ${t.destination_account_name}`}
+                {t.invoice_month && t.type !== 'transfer' && (
+                  <div className="muted">Fatura {monthLabel(t.invoice_month.slice(0, 7))}</div>
+                )}
               </td>
               <td>{t.type === 'transfer' ? 'Transferência' : (t.category_name ?? '—')}</td>
               <td>{STATUSES[t.status]}</td>

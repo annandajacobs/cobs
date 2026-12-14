@@ -5,6 +5,7 @@ import type {
   Category,
   Goal,
   InstallmentPurchase,
+  Invoice,
   MonthPoint,
   Recurrence,
   Summary,
@@ -24,6 +25,11 @@ export const accounts: Account[] = [
     projected_balance: '3999.65',
     reserved_balance: '0.00',
     available_balance: '4079.65',
+    credit_limit: null,
+    closing_day: null,
+    due_day: null,
+    used_limit: null,
+    available_limit: null,
     is_active: true,
   },
   {
@@ -36,6 +42,11 @@ export const accounts: Account[] = [
     projected_balance: '500.00',
     reserved_balance: '1250.00',
     available_balance: '-750.00',
+    credit_limit: null,
+    closing_day: null,
+    due_day: null,
+    used_limit: null,
+    available_limit: null,
     is_active: true,
   },
   {
@@ -48,14 +59,89 @@ export const accounts: Account[] = [
     projected_balance: '0.00',
     reserved_balance: '0.00',
     available_balance: '0.00',
+    credit_limit: null,
+    closing_day: null,
+    due_day: null,
+    used_limit: null,
+    available_limit: null,
     is_active: false,
   },
 ]
 
+/** Cartão fora da lista padrão de contas, para os testes que o usam. */
+export const visa: Account = {
+  id: 4,
+  name: 'Visa',
+  type: 'credit_card',
+  institution: 'Banco A',
+  initial_balance: '0.00',
+  current_balance: '-450.00',
+  projected_balance: '-450.00',
+  reserved_balance: '0.00',
+  available_balance: '-450.00',
+  credit_limit: '1000.00',
+  closing_day: 25,
+  due_day: 5,
+  used_limit: '450.00',
+  available_limit: '550.00',
+  is_active: true,
+}
+
+export const invoices: Invoice[] = [
+  {
+    month: '2026-04',
+    closing_date: '2026-04-25',
+    due_date: '2026-05-05',
+    total: '200.00',
+    paid_amount: '0.00',
+    remaining: '200.00',
+    charges_count: 1,
+    status: 'open',
+  },
+  {
+    month: '2026-03',
+    closing_date: '2026-03-25',
+    due_date: '2026-04-05',
+    total: '250.00',
+    paid_amount: '0.00',
+    remaining: '250.00',
+    charges_count: 2,
+    status: 'overdue',
+  },
+  {
+    month: '2026-02',
+    closing_date: '2026-02-25',
+    due_date: '2026-03-05',
+    total: '120.00',
+    paid_amount: '120.00',
+    remaining: '0.00',
+    charges_count: 1,
+    status: 'paid',
+  },
+]
+
 export const categories: Category[] = [
-  { id: 10, name: 'Salário', type: 'income', color: '#00aa00', is_active: true },
-  { id: 20, name: 'Mercado', type: 'expense', color: '#ff0000', is_active: true },
-  { id: 30, name: 'Viagem', type: 'expense', color: '#0000ff', is_active: false },
+  {
+    id: 10,
+    name: 'Salário',
+    type: 'income',
+    color: '#00aa00',
+    is_active: true,
+  },
+  {
+    id: 20,
+    name: 'Mercado',
+    type: 'expense',
+    color: '#ff0000',
+    is_active: true,
+  },
+  {
+    id: 30,
+    name: 'Viagem',
+    type: 'expense',
+    color: '#0000ff',
+    is_active: false,
+  },
 ]
 
 export const transactions: Transaction[] = [
@@ -112,19 +198,29 @@ export const summary: Summary = {
 export const byCategory: ByCategory = {
   total: '420.35',
   categories: [
-    { category_id: 20, name: 'Mercado', color: '#ff0000', total: '320.35', percentage: 76.2 },
-    { category_id: null, name: 'Sem categoria', color: '#94a3b8', total: '100.00', percentage: 23.8 },
+    {
+      category_id: 20,
+      name: 'Mercado',
+      color: '#ff0000',
+      total: '320.35',
+      percentage: 76.2,
+    },
+    {
+      category_id: null,
+      name: 'Sem categoria',
+      color: '#94a3b8',
+      total: '100.00',
+      percentage: 23.8,
+    },
   ],
 }
 
-export const monthly: MonthPoint[] = ['10', '11', '12', '01', '02', '03'].map(
-  (m, i) => ({
-    month: `${i < 3 ? 2025 : 2026}-${m}`,
-    income: i === 5 ? '3500.00' : '0.00',
-    expense: i === 5 ? '420.35' : '0.00',
-    net: i === 5 ? '3079.65' : '0.00',
-  }),
-)
+export const monthly: MonthPoint[] = ['10', '11', '12', '01', '02', '03'].map((m, i) => ({
+  month: `${i < 3 ? 2025 : 2026}-${m}`,
+  income: i === 5 ? '3500.00' : '0.00',
+  expense: i === 5 ? '420.35' : '0.00',
+  net: i === 5 ? '3079.65' : '0.00',
+}))
 
 export const budgets: Budget[] = [
   {

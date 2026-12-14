@@ -12,6 +12,7 @@ export const ACCOUNT_TYPES = {
   savings: 'Poupança',
   cash: 'Dinheiro físico',
   digital: 'Carteira digital',
+  credit_card: 'Cartão de crédito',
 } as const
 
 export const CATEGORY_TYPES = { income: 'Receita', expense: 'Despesa' } as const
@@ -41,7 +42,32 @@ export interface Account {
   projected_balance: string
   reserved_balance: string
   available_balance: string
+  /** Apenas cartões de crédito; nulos nas demais contas. */
+  credit_limit: string | null
+  closing_day: number | null
+  due_day: number | null
+  used_limit: string | null
+  available_limit: string | null
   is_active: boolean
+}
+
+export type InvoiceStatus = 'open' | 'closed' | 'overdue' | 'paid'
+
+export interface Invoice {
+  /** Mês em que a fatura fecha, AAAA-MM. */
+  month: string
+  closing_date: string
+  due_date: string
+  total: string
+  paid_amount: string
+  remaining: string
+  charges_count: number
+  status: InvoiceStatus
+}
+
+export interface InvoiceDetail extends Invoice {
+  charges: Transaction[]
+  payments: Transaction[]
 }
 
 export interface Category {
@@ -65,6 +91,8 @@ export interface Transaction {
   amount: string
   transaction_date: string
   status: keyof typeof STATUSES
+  /** Fatura do cartão (AAAA-MM-01); nula fora de cartões. */
+  invoice_month?: string | null
   refund_of?: number | null
   refund_of_description?: string | null
   refunded_amount?: string | null

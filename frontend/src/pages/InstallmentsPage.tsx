@@ -8,14 +8,7 @@ import { Meter } from '../components/progress'
 import { TransactionTable } from '../components/TransactionTable'
 import { Empty, Field, FormError, Loading, LoadError, Modal } from '../components/ui'
 import { useApiForm } from '../components/useApiForm'
-import {
-  dateInput,
-  money,
-  MONEY_PATTERN,
-  plainDate,
-  shortDate,
-  splitAmount,
-} from '../lib/format'
+import { dateInput, money, MONEY_PATTERN, plainDate, shortDate, splitAmount } from '../lib/format'
 
 const schema = z
   .object({
@@ -64,6 +57,8 @@ function PurchaseForm({ onDone }: { onDone: () => void }) {
     name: ['total_amount', 'installment_count'],
   })
   const summary = preview(total, count)
+  const accountId = useWatch({ control: form.control, name: 'account' })
+  const card = accounts.data?.find((a) => String(a.id) === accountId && a.type === 'credit_card')
 
   if (accounts.isPending || categories.isPending) return <Loading />
 
@@ -97,10 +92,13 @@ function PurchaseForm({ onDone }: { onDone: () => void }) {
           {summary}
         </p>
       )}
-      <Field label="Vencimento da primeira parcela" error={errors.first_due_date?.message}>
+      <Field
+        label={card ? 'Data da compra' : 'Vencimento da primeira parcela'}
+        error={errors.first_due_date?.message}
+      >
         <input type="date" {...form.register('first_due_date')} />
       </Field>
-      <Field label="Conta de pagamento" error={errors.account?.message}>
+      <Field label="Conta ou cartão" error={errors.account?.message}>
         <select {...form.register('account')}>
           <option value="">Selecione…</option>
           {(accounts.data ?? [])
@@ -108,6 +106,7 @@ function PurchaseForm({ onDone }: { onDone: () => void }) {
             .map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
+                {a.type === 'credit_card' && ` (limite livre ${money(a.available_limit ?? 0)})`}
               </option>
             ))}
         </select>
@@ -125,8 +124,9 @@ function PurchaseForm({ onDone }: { onDone: () => void }) {
         </select>
       </Field>
       <p className="muted">
-        Cada parcela vira uma despesa pendente no mês do vencimento. O valor total não
-        é lançado de uma vez.
+        {card
+          ? `Cada parcela cai em uma fatura de ${card.name}, a partir da fatura da compra. O valor total consome o limite agora e volta conforme as faturas são pagas.`
+          : 'Cada parcela vira uma despesa pendente no mês do vencimento. O valor total não é lançado de uma vez.'}
       </p>
       <FormError message={form.formError} />
       <button className="primary" disabled={isSubmitting}>
@@ -241,7 +241,10 @@ export function InstallmentsPage() {
                     className="danger"
                     onClick={() => {
                       if (window.confirm(`Excluir "${p.description}" e todas as parcelas?`)) {
-                        change.mutate({ method: 'delete', url: `/installments/${p.id}/` })
+                        change.mutate({
+                          method: 'delete',
+                          url: `/installments/${p.id}/`,
+                        })
                       }
                     }}
                   >

@@ -16,10 +16,18 @@ const BudgetsPage = lazy(() =>
 )
 const GoalsPage = lazy(() => import('./pages/GoalsPage').then((m) => ({ default: m.GoalsPage })))
 const RecurrencesPage = lazy(() =>
-  import('./pages/RecurrencesPage').then((m) => ({ default: m.RecurrencesPage })),
+  import('./pages/RecurrencesPage').then((m) => ({
+    default: m.RecurrencesPage,
+  })),
 )
 const InstallmentsPage = lazy(() =>
-  import('./pages/InstallmentsPage').then((m) => ({ default: m.InstallmentsPage })),
+  import('./pages/InstallmentsPage').then((m) => ({
+    default: m.InstallmentsPage,
+  })),
+)
+
+const InvoicesPage = lazy(() =>
+  import('./pages/InvoicesPage').then((m) => ({ default: m.InvoicesPage })),
 )
 
 const deferred = (page: ReactNode) => <Suspense fallback={<Loading />}>{page}</Suspense>
@@ -43,6 +51,7 @@ function App() {
         <Route index element={<DashboardPage />} />
         <Route path="movimentacoes" element={<TransactionsPage />} />
         <Route path="contas" element={<AccountsPage />} />
+        <Route path="contas/:id/faturas" element={deferred(<InvoicesPage />)} />
         <Route path="categorias" element={<CategoriesPage />} />
         <Route path="orcamentos" element={deferred(<BudgetsPage />)} />
         <Route path="metas" element={deferred(<GoalsPage />)} />

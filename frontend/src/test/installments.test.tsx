@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { mockApi } from './api'
-import { loggedInRoutes, purchases, transactions } from './fixtures'
+import { accounts, loggedInRoutes, purchases, transactions, visa } from './fixtures'
 import { renderApp } from './render'
 
 const card = () => within(screen.getByRole('heading', { name: 'Geladeira' }).closest('li')!)
@@ -32,7 +32,10 @@ describe('compras parceladas', () => {
   })
 
   it('mostra a divisão dos centavos e envia a compra', async () => {
-    const api = mockApi({ ...loggedInRoutes(), 'POST /installments/': { status: 201 } })
+    const api = mockApi({
+      ...loggedInRoutes(),
+      'POST /installments/': { status: 201 },
+    })
     const { user } = renderApp('/parcelamentos')
 
     await user.click(await screen.findByRole('button', { name: 'Nova compra parcelada' }))
@@ -41,10 +44,8 @@ describe('compras parceladas', () => {
     await user.type(dialog.getByLabelText(/Valor total/), '1000')
     await user.clear(dialog.getByLabelText('Quantidade de parcelas'))
     await user.type(dialog.getByLabelText('Quantidade de parcelas'), '3')
-    expect(dialog.getByRole('status')).toHaveTextContent(
-      /1x de R\$\s333,34 e 2x de R\$\s333,33/,
-    )
-    await user.selectOptions(dialog.getByLabelText('Conta de pagamento'), 'Corrente')
+    expect(dialog.getByRole('status')).toHaveTextContent(/1x de R\$\s333,34 e 2x de R\$\s333,33/)
+    await user.selectOptions(dialog.getByLabelText('Conta ou cartão'), 'Corrente')
     await user.click(dialog.getByRole('button', { name: 'Salvar' }))
 
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -68,7 +69,7 @@ describe('compras parceladas', () => {
     await user.type(dialog.getByLabelText(/Valor total/), '0.02')
     await user.clear(dialog.getByLabelText('Quantidade de parcelas'))
     await user.type(dialog.getByLabelText('Quantidade de parcelas'), '3')
-    await user.selectOptions(dialog.getByLabelText('Conta de pagamento'), 'Corrente')
+    await user.selectOptions(dialog.getByLabelText('Conta ou cartão'), 'Corrente')
     await user.click(dialog.getByRole('button', { name: 'Salvar' }))
 
     expect(
@@ -107,7 +108,9 @@ describe('compras parceladas', () => {
     ).toBeNull()
     await user.click(second.getByRole('button', { name: 'Pagar' }))
     await vi.waitFor(() =>
-      expect(api.find('PATCH', '/transactions/202/')[0]?.data).toEqual({ status: 'paid' }),
+      expect(api.find('PATCH', '/transactions/202/')[0]?.data).toEqual({
+        status: 'paid',
+      }),
     )
   })
 
@@ -140,5 +143,36 @@ describe('compras parceladas', () => {
     await screen.findByRole('heading', { name: 'Geladeira' })
     await user.click(card().getByRole('button', { name: 'Excluir' }))
     expect(await screen.findByText(/possui parcelas pagas/)).toBeInTheDocument()
+  })
+  it('no cartão, pede a data da compra e explica o efeito no limite', async () => {
+    const api = mockApi({
+      ...loggedInRoutes(),
+      'GET /accounts/': { data: [...accounts, visa] },
+      'POST /installments/': { status: 201 },
+    })
+    const { user } = renderApp('/parcelamentos')
+
+    await user.click(await screen.findByRole('button', { name: 'Nova compra parcelada' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Nova compra parcelada' }))
+    expect(dialog.getByLabelText('Vencimento da primeira parcela')).toBeInTheDocument()
+
+    await user.selectOptions(
+      dialog.getByLabelText('Conta ou cartão'),
+      dialog.getByRole('option', { name: /Visa/ }),
+    )
+    expect(dialog.getByLabelText('Data da compra')).toBeInTheDocument()
+    expect(dialog.queryByLabelText('Vencimento da primeira parcela')).not.toBeInTheDocument()
+    expect(dialog.getByText(/limite livre R\$\s550,00/)).toBeInTheDocument()
+    expect(dialog.getByText(/consome o limite agora/)).toBeInTheDocument()
+
+    await user.type(dialog.getByLabelText('Descrição'), 'Notebook')
+    await user.type(dialog.getByLabelText(/Valor total/), '300')
+    await user.click(dialog.getByRole('button', { name: 'Salvar' }))
+
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(api.find('POST', '/installments/')[0].data).toMatchObject({
+      account: 4,
+      total_amount: '300',
+    })
   })
 })
