@@ -115,6 +115,14 @@ Cancelar vale só para o que ainda não aconteceu (pendente → cancelada) e pod
 
 **Parcelamentos** (`installments`). A compra guarda o valor total e identifica a origem, mas o total não é lançado. Cada parcela é uma despesa pendente com o próprio vencimento (todo mês no mesmo dia, ou no último dia em meses mais curtos), e só ela entra em saldos, relatórios e orçamentos. Os centavos que sobram da divisão vão para as primeiras parcelas, de modo que a soma é sempre igual ao total (R$ 100,00 em 3x = 33,34 + 33,33 + 33,33). O valor e o tipo de uma parcela não podem ser editados, e ela não pode ser excluída sozinha: cancele-a ou exclua a compra. A compra só pode ser excluída se nenhuma parcela tiver sido paga.
 
+**Cartão de crédito.** É uma conta (`credit_card`) com limite, dia de fechamento e dia de vencimento (1 a 28). Compras e estornos no cartão pertencem a uma **fatura**, identificada pelo mês em que fecha: compras até o dia do fechamento (inclusive) entram na fatura do mês; as seguintes, na do mês seguinte. O mês fica gravado em cada compra (`invoice_month`), então mudar o dia de fechamento só vale para compras novas. A fatura não é um registro: é a soma das despesas do cartão naquele mês, menos estornos, menos os pagamentos. Situações: aberta (ainda recebe compras), fechada, vencida (passou do vencimento com valor em aberto) e paga.
+
+- **Limite.** Todas as compras não pagas consomem o limite, inclusive parcelas futuras: uma compra de R$ 900,00 em 3x usa R$ 900,00 de uma vez, e o limite volta conforme as faturas são pagas. Estornos devolvem limite. Compra acima do limite disponível é recusada (também ao aumentar o valor de uma compra, ou ao mover uma despesa para o cartão). Reduzir o limite do cartão nunca trava edições que não aumentam o uso. Recorrências no cartão não são bloqueadas por falta de limite.
+- **Pagamento.** Pagar a fatura é uma **transferência** de uma conta para o cartão (`POST /api/accounts/<id>/invoices/<AAAA-MM>/pay/`), nunca uma despesa: a compra já foi contada no mês em que aconteceu, então nada é contado duas vezes em relatórios ou orçamentos. O pagamento quita o valor restante inteiro (pagamento parcial não é suportado) e dá por realizadas as compras ainda pendentes da fatura, como as parcelas. Excluir o pagamento reabre a fatura. A operação bloqueia o cartão: dois pagamentos simultâneos pagam uma vez só.
+- **Parcelamento no cartão.** Em um cartão, `first_due_date` é a data da compra: a parcela 1 entra na fatura em que a compra cai e cada parcela seguinte, na fatura do mês seguinte (mesmo quando o dia é ajustado em meses curtos).
+- **Restrições.** Cartões não recebem receitas, não transferem dinheiro e não guardam metas. Uma conta com movimentações não vira cartão (nem deixa de ser).
+- **Saldo.** O saldo do cartão é a dívida (negativo) e entra no patrimônio e no saldo livre; use `used_limit` e `available_limit` para o limite.
+
 ## API
 
 O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa sessão em cookie; antes de escrever, obtenha o token em `GET /api/auth/csrf/` e envie-o no cabeçalho `X-CSRFToken`. O corpo das requisições é JSON.
@@ -124,7 +132,10 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/auth/register/`, `login/`, `logout/` | POST | Cadastro e sessão |
 | `/api/auth/me/` | GET, PATCH | Perfil |
 | `/api/auth/password/` | POST | Troca de senha |
-| `/api/accounts/` e `<id>/` | GET, POST, PATCH, DELETE | Contas e saldos |
+| `/api/accounts/` e `<id>/` | GET, POST, PATCH, DELETE | Contas e saldos (cartões: limite usado e disponível) |
+| `/api/accounts/<id>/invoices/` | GET | Faturas do cartão |
+| `/api/accounts/<id>/invoices/<AAAA-MM>/` | GET | Fatura com compras e pagamentos |
+| `/api/accounts/<id>/invoices/<AAAA-MM>/pay/` | POST | Paga o valor restante da fatura |
 | `/api/categories/` e `<id>/` | GET, POST, PATCH, DELETE | Categorias |
 | `/api/transactions/` e `<id>/` | GET, POST, PATCH, DELETE | Movimentações |
 | `/api/transactions/<id>/refund/` | POST | Estorno total ou parcial de uma despesa |

@@ -41,6 +41,17 @@ As regras estão em [README.md](README.md#regras-financeiras).
 | Conversão das antigas movimentações "estornadas" (migrations 0004–0006) | Concluído |
 | Metas ligadas a uma conta, limitadas ao saldo livre, com aviso de reserva descoberta | Concluído |
 
+## Revisão — cartão de crédito
+
+| Item | Status |
+|---|---|
+| Conta do tipo cartão com limite, fechamento e vencimento | Concluído |
+| Faturas por mês de fechamento (aberta, fechada, vencida, paga) | Concluído |
+| Limite consumido pelo total das compras e parcelas, com checagem concorrente | Concluído |
+| Parcelas distribuídas nas faturas seguintes | Concluído |
+| Pagamento da fatura como transferência (sem dupla contagem) | Concluído |
+| Telas de cartão, faturas e pagamento | Concluído |
+
 ## Verificação
 
 - Backend: testes da API, das regras de negócio e de concorrência real no
@@ -66,6 +77,9 @@ As regras estão em [README.md](README.md#regras-financeiras).
 - A situação `refunded` foi removida. Estornos são o tipo `refund`
   (`POST /api/transactions/<id>/refund/`). Despesas trazem `refunded_amount`
   e o resumo do dashboard traz `refunds`, que já vem descontado de `expense`.
+- Contas trazem `credit_limit`, `closing_day`, `due_day`, `used_limit` e
+  `available_limit` (nulos fora de cartões). Movimentações trazem
+  `invoice_month`. Novas rotas de faturas em `/api/accounts/<id>/invoices/`.
 - Metas exigem `account`. Contas trazem `reserved_balance` e
   `available_balance`; o resumo traz `reserved_for_goals` e
   `available_balance`.
@@ -81,7 +95,10 @@ As regras estão em [README.md](README.md#regras-financeiras).
 - [ ] Exclusão da própria conta de usuário e exportação dos dados.
 - [ ] Metas antigas, sem conta, precisam que o usuário escolha a conta antes de
       novos aportes.
-- [ ] Cartão de crédito com fatura (hoje cada parcela é paga pela conta).
+- [ ] Pagamento parcial de fatura e juros do rotativo (hoje o pagamento quita o
+      valor restante inteiro).
+- [ ] Compras recorrentes no cartão consomem limite até 30 dias à frente
+      (as ocorrências geradas contam como pendentes).
 - [ ] Vincular um aporte de meta a uma movimentação pela tela (a API já aceita).
 - [ ] Agendar `generate_recurrences` no ambiente de produção.
 - [ ] Agente de IA (fora do escopo atual): ferramentas sobre `services` e `selectors`.
