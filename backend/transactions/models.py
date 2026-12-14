@@ -93,11 +93,10 @@ class Transaction(models.Model):
         null=True,
         blank=True,
     )
-    # Fatura de cartão a que a movimentação pertence (primeiro dia do mês em que
-    # a fatura fecha). Fica gravado na criação: mudar o dia de fechamento do
-    # cartão depois não move compras antigas de fatura. Despesas e estornos no
-    # cartão entram na fatura; o pagamento (transferência) aponta a que quita.
+
     invoice_month = models.DateField("mês da fatura", null=True, blank=True)
+    # Identificador da linha do extrato importado; vazio no que foi digitado.
+    external_id = models.CharField("id no extrato", max_length=160, blank=True)
     # Origem automática: regra de recorrência ou compra parcelada.
     recurrence = models.ForeignKey(
         "recurrences.RecurringTransaction",
@@ -161,6 +160,12 @@ class Transaction(models.Model):
                 condition=Q(type="refund", refund_of__isnull=False)
                 | (~Q(type="refund") & Q(refund_of__isnull=True)),
                 name="transaction_refund_matches_type",
+            ),
+            # Uma linha de extrato não é importada duas vezes na mesma conta.
+            models.UniqueConstraint(
+                fields=["account", "external_id"],
+                condition=~Q(external_id=""),
+                name="unique_external_id_per_account",
             ),
             # Cada ocorrência de uma regra e cada parcela existem uma única vez.
             models.UniqueConstraint(

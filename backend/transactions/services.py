@@ -266,6 +266,10 @@ def update_transaction(*, transaction, **changes):
             changed("transaction_date") or changed("account") or changed("type")
         ) and not (transaction.installment_purchase_id or is_payment)
 
+        # O identificador do extrato só vale na conta em que foi importado.
+        if changed("account"):
+            transaction.external_id = ""
+
         newly_assigned = set()
         for field, value in changes.items():
             if field in _INACTIVE_MESSAGES and getattr(transaction, field) != value:

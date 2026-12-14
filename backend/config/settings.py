@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "goals",
     "recurrences",
     "installments",
+    "statements",
 ]
 
 AUTH_USER_MODEL = "users.User"
@@ -167,7 +168,9 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "BudgetLevelEnum": "budgets.selectors.Level.CHOICES",
         "InvoiceStatusEnum": "accounts.invoices.STATUSES",
+        "StatementLineStatusEnum": "statements.services.LINE_STATUSES",
         "TransactionTypeEnum": "transactions.models.Transaction.Type",
+        "CategoryTypeEnum": "categories.models.Category.Type",
     },
 }
 

@@ -401,3 +401,27 @@ class PlanningRaceTests(TransactionTestCase):
         )
         self.assertEqual(sorted(r.status_code for r in responses), [201, 400, 400, 400])
         self.assertEqual(Transaction.objects.filter(type="transfer").count(), 1)
+
+    def test_simultaneous_imports_do_not_duplicate_lines(self):
+        data = {
+            "account": self.account.pk,
+            "lines": [
+                {
+                    "external_id": "A1:20260310:-45.90",
+                    "date": "2026-03-10",
+                    "amount": "45.90",
+                    "type": "expense",
+                    "description": "Mercado",
+                }
+            ],
+        }
+        responses = run_concurrently(
+            *(
+                lambda: self.api_client().post(
+                    reverse("ofx-import"), data, format="json"
+                )
+                for _ in range(4)
+            )
+        )
+        self.assertEqual([r.status_code for r in responses], [201] * 4)
+        self.assertEqual(Transaction.objects.count(), 1)
