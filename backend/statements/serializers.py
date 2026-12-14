@@ -8,7 +8,7 @@ from config.fields import OwnedRelatedField
 from reports.serializers import MonthField
 from transactions.models import Transaction
 
-from . import ofx, services
+from . import common, services
 
 MAX_FILE_SIZE = 2 * 1024 * 1024
 
@@ -16,6 +16,12 @@ MAX_FILE_SIZE = 2 * 1024 * 1024
 class PreviewRequestSerializer(serializers.Serializer):
     account = OwnedRelatedField(Account)
     file = serializers.FileField()
+    invert = serializers.BooleanField(default=False)
+    invoice_month = MonthField(required=False)
+    # Só para CSV cujas colunas não foram reconhecidas.
+    date_column = serializers.CharField(required=False, max_length=100)
+    amount_column = serializers.CharField(required=False, max_length=100)
+    description_column = serializers.CharField(required=False, max_length=100)
 
     def validate_file(self, file):
         if file.size > MAX_FILE_SIZE:
@@ -30,7 +36,7 @@ class LineSerializer(serializers.Serializer):
         max_digits=14, decimal_places=2, min_value=Decimal("0.01")
     )
     type = serializers.ChoiceField(choices=Category.Type.choices)
-    description = serializers.CharField(max_length=ofx.MAX_DESCRIPTION)
+    description = serializers.CharField(max_length=common.MAX_DESCRIPTION)
 
 
 class MatchSerializer(serializers.Serializer):
@@ -46,9 +52,19 @@ class InvoiceSuggestionSerializer(serializers.Serializer):
     month = MonthField()
 
 
+class RefundCandidateSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    description = serializers.CharField()
+    date = serializers.DateField()
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
 class PreviewLineSerializer(LineSerializer):
     status = serializers.ChoiceField(choices=services.LINE_STATUSES)
-    suggested_action = serializers.ChoiceField(choices=services.ACTIONS)
+    suggested_action = serializers.ChoiceField(
+        choices=services.ACTIONS, allow_null=True
+    )
+    refunds = RefundCandidateSerializer(many=True)
     match = MatchSerializer(allow_null=True)
     invoice = InvoiceSuggestionSerializer(allow_null=True)
     suggested_category = serializers.IntegerField(allow_null=True)
@@ -72,7 +88,10 @@ class ImportLineSerializer(LineSerializer):
 
 class ImportRequestSerializer(serializers.Serializer):
     account = OwnedRelatedField(Account)
-    lines = ImportLineSerializer(many=True, allow_empty=False, max_length=ofx.MAX_LINES)
+    invoice_month = MonthField(required=False, allow_null=True)
+    lines = ImportLineSerializer(
+        many=True, allow_empty=False, max_length=common.MAX_LINES
+    )
 
 
 class ImportResultSerializer(serializers.Serializer):

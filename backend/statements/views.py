@@ -19,7 +19,7 @@ def _validated(serializer_class, request):
     return serializer.validated_data
 
 
-class OFXPreviewView(APIView):
+class PreviewView(APIView):
     """Lê o arquivo e mostra o que seria importado, sem gravar."""
 
     # Única rota que aceita upload; o restante da API continua só com JSON.
@@ -31,11 +31,22 @@ class OFXPreviewView(APIView):
     )
     def post(self, request):
         data = _validated(PreviewRequestSerializer, request)
-        lines = services.preview(account=data["account"], content=data["file"].read())
+        columns = {
+            field: data[f"{field}_column"]
+            for field in ("date", "amount", "description")
+            if f"{field}_column" in data
+        }
+        lines = services.preview(
+            account=data["account"],
+            content=data["file"].read(),
+            invert=data["invert"],
+            invoice_month=data.get("invoice_month"),
+            columns=columns if len(columns) == 3 else None,
+        )
         return Response(PreviewResponseSerializer({"lines": lines}).data)
 
 
-class OFXImportView(APIView):
+class ImportView(APIView):
     @extend_schema(
         request=ImportRequestSerializer, responses={201: ImportResultSerializer}
     )

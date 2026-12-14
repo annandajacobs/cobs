@@ -1,4 +1,4 @@
-"""Importação de extratos em contas, em duas etapas.
+"""Importação de extratos (OFX ou CSV) em contas e cartões, em duas etapas.
 
 A prévia lê o arquivo, sugere o que fazer com cada linha e não grava nada. A
 confirmação recebe as decisões do usuário e as executa por meio dos mesmos
@@ -8,14 +8,19 @@ services da digitação manual:
 - `match`: liga a linha a um lançamento existente (um pendente passa a
   realizado na data do extrato), sem criar outro;
 - `transfer`: transferência entre contas próprias, lançada uma vez só;
-- `invoice`: pagamento da fatura de um cartão.
+- `invoice`: pagamento da fatura de um cartão;
+- `refund`: estorno de uma compra, em extratos de cartão.
 
 Cada linha guarda um identificador por conta, então importar o mesmo período
 de novo não duplica.
 """
 
+from collections import Counter
+from dataclasses import replace
+
 from django.core.exceptions import ValidationError
 from django.db import transaction as db
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts import invoices
@@ -24,27 +29,37 @@ from config import schedule
 from transactions import services as transactions
 from transactions.models import Transaction
 
-from . import matching, ofx
+from . import common, matching, ofx, tabular
 
 NEW, IMPORTED, MATCH = "new", "imported", "match"
+DUPLICATE = "possible_duplicate"
 LINE_STATUSES = [
     (NEW, "Novo"),
     (IMPORTED, "Já importado"),
     (MATCH, "Já lançado"),
+    (DUPLICATE, "Possível duplicata"),
 ]
 
 CREATE, RECONCILE, TRANSFER, INVOICE = "create", "match", "transfer", "invoice"
+REFUND = "refund"
 ACTIONS = [
     (CREATE, "Criar"),
     (RECONCILE, "Conciliar"),
     (TRANSFER, "Transferência"),
     (INVOICE, "Pagamento de fatura"),
+    (REFUND, "Estorno"),
 ]
 
 Type = Transaction.Type
 Status = Transaction.Status
 
-CARD_ACCOUNT = "Faturas de cartão ainda não podem ser importadas."
+CARD_FILE = "Este é um extrato de cartão. Escolha o cartão."
+BANK_FILE = "Este é um extrato de conta. Escolha uma conta, não um cartão."
+CARD_ONLY = "Apenas extratos de cartão têm fatura ou estorno."
+NOT_REFUND = "Só um crédito no cartão pode ser um estorno de compra."
+CARD_CREDIT = (
+    "Um crédito no cartão é um estorno ou um pagamento: escolha qual, ou desmarque."
+)
 INACTIVE = "Não é possível utilizar uma conta inativa."
 NOT_MATCHABLE = (
     "O lançamento escolhido para conciliar mudou ou não corresponde a esta linha. "
@@ -56,8 +71,6 @@ BAD_COUNTERPART = "Escolha outra conta sua, que não seja cartão, para a transf
 
 
 def _check_account(account):
-    if account.is_card:
-        raise ValidationError({"account": CARD_ACCOUNT})
     if not account.is_active:
         raise ValidationError({"account": INACTIVE})
 
@@ -76,13 +89,62 @@ def _imported_ids(account, external_ids):
     )
 
 
-def preview(*, account, content):
-    """Linhas do extrato com a situação e a sugestão de cada uma."""
-    _check_account(account)
+def _read(account, content, columns):
     try:
-        lines = ofx.parse(content)
-    except ofx.OFXError as error:
+        if ofx.is_ofx(content):
+            lines = ofx.parse(content)
+            card_file = ofx.is_card(content)
+            if card_file != account.is_card:
+                message = CARD_FILE if card_file else BANK_FILE
+                raise ValidationError({"account": message})
+            return lines
+        return tabular.parse(content, columns)
+    except tabular.UnknownColumns as error:
+        raise ValidationError({"file": str(error), "columns": error.columns}) from error
+    except common.ParseError as error:
         raise ValidationError({"file": str(error)}) from error
+
+
+def _imported_elsewhere(account, lines):
+    """Contagem de (dia, valor com sinal) já importado por *outras* linhas.
+
+    Acontece ao importar o mesmo período em outro formato (OFX e depois CSV),
+    com identificadores diferentes.
+    """
+    ids = [line.external_id for line in lines]
+    start = schedule.local_noon(min(line.date for line in lines)).replace(hour=0)
+    end = schedule.local_noon(max(line.date for line in lines)).replace(hour=23)
+    period = Q(transaction_date__range=(start, end))
+    found = Counter()
+    source = Transaction.objects.filter(period, account=account).exclude(
+        external_id__in=[*ids, ""]
+    )
+    for moment, amount, kind in source.values_list(
+        "transaction_date", "amount", "type"
+    ):
+        incoming = kind in (Type.INCOME, Type.REFUND)
+        found[_local_date(moment), amount if incoming else -amount] += 1
+    destination = Transaction.objects.filter(
+        period, destination_account=account
+    ).exclude(destination_external_id__in=[*ids, ""])
+    for moment, amount in destination.values_list("transaction_date", "amount"):
+        found[_local_date(moment), amount] += 1
+    return found
+
+
+def preview(*, account, content, invert=False, columns=None, invoice_month=None):
+    """Linhas do extrato com a situação e a sugestão de cada uma.
+
+    `invert` troca o sinal dos valores (há arquivos de cartão com as compras
+    positivas). `invoice_month` diz de qual fatura é o arquivo.
+    """
+    _check_account(account)
+    if invoice_month and not account.is_card:
+        raise ValidationError({"invoice_month": CARD_ONLY})
+    lines = _read(account, content, columns)
+    if invert:
+        # O identificador continua o do arquivo: inverter não duplica.
+        lines = [replace(line, amount=-line.amount) for line in lines]
 
     imported = _imported_ids(account, [line.external_id for line in lines])
     pending = {
@@ -90,15 +152,21 @@ def preview(*, account, content):
         for index, line in enumerate(lines)
         if line.external_id not in imported
     }
-    matches = matching.find_matches(account, pending, _local_date)
+    matches = matching.find_matches(account, pending, _local_date, invoice_month)
     unmatched = {i: line for i, line in pending.items() if i not in matches}
-    payments = matching.find_invoice_payments(account.user, unmatched)
+    payments = (
+        {}
+        if account.is_card
+        else matching.find_invoice_payments(account.user, unmatched)
+    )
     history = matching.History(account.user, account)
+    elsewhere = _imported_elsewhere(account, lines)
 
     result = []
     for index, line in enumerate(lines):
         incoming = line.amount > 0
         kind = Type.INCOME if incoming else Type.EXPENSE
+        card_credit = account.is_card and incoming
         row = {
             "external_id": line.external_id,
             "date": line.date,
@@ -106,9 +174,11 @@ def preview(*, account, content):
             "type": kind,
             "description": line.description,
             "status": IMPORTED if line.external_id in imported else NEW,
-            "suggested_action": CREATE,
+            # Um crédito no cartão não tem ação óbvia: o usuário escolhe.
+            "suggested_action": None if card_credit else CREATE,
             "match": None,
             "invoice": None,
+            "refunds": [],
             "suggested_category": None,
             "suggested_account": None,
         }
@@ -125,6 +195,23 @@ def preview(*, account, content):
                 "status": found.status,
             }
             continue
+        if elsewhere[line.date, line.amount]:
+            elsewhere[line.date, line.amount] -= 1
+            row["status"] = DUPLICATE
+        if card_credit:
+            candidates, similar = matching.refund_candidates(account, line)
+            row["refunds"] = [
+                {
+                    "id": item.pk,
+                    "description": item.description,
+                    "date": _local_date(item.transaction_date),
+                    "amount": item.amount,
+                }
+                for item in candidates
+            ]
+            if similar:
+                row["suggested_action"] = REFUND
+            continue
         row["suggested_category"] = history.category(line.description, kind)
         if index in payments:
             card, invoice = payments[index]
@@ -134,7 +221,9 @@ def preview(*, account, content):
                 "card_name": card.name,
                 "month": invoice["month"],
             }
-        elif other := history.counterpart(line.description, incoming):
+        elif not account.is_card and (
+            other := history.counterpart(line.description, incoming)
+        ):
             row.update(suggested_action=TRANSFER, suggested_account=other)
     return result
 
@@ -145,7 +234,9 @@ def _side(line):
     return incoming, "destination_external_id" if incoming else "external_id"
 
 
-def _create(user, account, line):
+def _create(user, account, line, invoice_month):
+    if account.is_card and line["type"] == Type.INCOME:
+        raise ValidationError(CARD_CREDIT)
     transactions.create_transaction(
         user=user,
         account=account,
@@ -156,7 +247,31 @@ def _create(user, account, line):
         transaction_date=schedule.local_noon(line["date"]),
         status=Status.PAID,
         external_id=line["external_id"],
+        invoice_month=invoice_month,
+        # A compra já aconteceu: o limite não a impede.
+        check_limit=False,
     )
+
+
+def _refund(account, line, invoice_month):
+    original = line.get("transaction")
+    if (
+        not account.is_card
+        or line["type"] != Type.INCOME
+        or original is None
+        or original.account_id != account.pk
+    ):
+        raise ValidationError(NOT_REFUND)
+    refund = transactions.refund_transaction(
+        original=original,
+        amount=line["amount"],
+        transaction_date=schedule.local_noon(line["date"]),
+        description=line["description"],
+    )
+    extra = {"external_id": line["external_id"]}
+    if invoice_month:
+        extra["invoice_month"] = invoice_month
+    Transaction.objects.filter(pk=refund.pk).update(**extra)
 
 
 def _reconcile(account, line):
@@ -177,12 +292,12 @@ def _reconcile(account, line):
     on_destination = target.destination_account_id == account.pk
     field = "destination_external_id" if on_destination else "external_id"
     if target.status == Status.PENDING:
-        transactions.update_transaction(
-            transaction=target,
-            status=Status.PAID,
-            transaction_date=schedule.local_noon(line["date"]),
-            **{field: line["external_id"]},
-        )
+        changes = {"status": Status.PAID, field: line["external_id"]}
+        # No cartão a data não muda: ela definiria outra fatura, e a da parcela
+        # no extrato é a da compra original.
+        if not account.is_card:
+            changes["transaction_date"] = schedule.local_noon(line["date"])
+        transactions.update_transaction(transaction=target, **changes)
     else:
         # Já realizado: só passa a ser reconhecido; nada mais muda.
         Transaction.objects.filter(pk=target.pk).update(
@@ -195,6 +310,22 @@ def _transfer(user, account, line):
     if other is None or other.pk == account.pk or other.is_card:
         raise ValidationError(BAD_COUNTERPART)
     incoming, field = _side(line)
+    if account.is_card:
+        if not incoming:
+            raise ValidationError(BAD_COUNTERPART)
+        # Pagamento visto pelo lado do cartão: se quita uma fatura, é vinculado.
+        for invoice in reversed(invoices.invoices_of(account)):
+            if invoice["remaining"] == line["amount"]:
+                payment = invoices.pay_invoice(
+                    card=account,
+                    month=invoice["month"],
+                    from_account=other,
+                    payment_date=schedule.local_noon(line["date"]),
+                )
+                Transaction.objects.filter(pk=payment.pk).update(
+                    **{field: line["external_id"]}
+                )
+                return
     transactions.create_transaction(
         user=user,
         account=other if incoming else account,
@@ -210,7 +341,7 @@ def _transfer(user, account, line):
 
 def _pay_invoice(account, line):
     card, month = line.get("card"), line.get("month")
-    if line["type"] != Type.EXPENSE:
+    if account.is_card or line["type"] != Type.EXPENSE:
         raise ValidationError(INVOICE_INCOMING)
     if card is None or month is None or not card.is_card:
         raise ValidationError(invoices.NOT_A_CARD)
@@ -226,12 +357,14 @@ def _pay_invoice(account, line):
     Transaction.objects.filter(pk=payment.pk).update(external_id=line["external_id"])
 
 
-def import_lines(*, user, account, lines):
+def import_lines(*, user, account, lines, invoice_month=None):
     """Executa as decisões do usuário. Tudo ou nada.
 
     Linhas já importadas são puladas, então repetir a requisição é seguro.
     """
     _check_account(account)
+    if invoice_month and not account.is_card:
+        raise ValidationError({"invoice_month": CARD_ONLY})
     result = {"created": 0, "matched": 0, "skipped": 0}
     with db.atomic():
         # Importações simultâneas na mesma conta são processadas uma a uma.
@@ -249,8 +382,10 @@ def import_lines(*, user, account, lines):
                     _transfer(user, account, line)
                 elif action == INVOICE:
                     _pay_invoice(account, line)
+                elif action == REFUND:
+                    _refund(account, line, invoice_month)
                 else:
-                    _create(user, account, line)
+                    _create(user, account, line, invoice_month)
             except ValidationError as error:
                 raise ValidationError(
                     f"{line['description']}: {' '.join(error.messages)}"

@@ -418,7 +418,7 @@ class PlanningRaceTests(TransactionTestCase):
         responses = run_concurrently(
             *(
                 lambda: self.api_client().post(
-                    reverse("ofx-import"), data, format="json"
+                    reverse("statement-import"), data, format="json"
                 )
                 for _ in range(4)
             )

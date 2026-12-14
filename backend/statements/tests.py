@@ -10,10 +10,10 @@ from categories.models import Category
 from config.testing import FinanceTestCase, local
 from transactions.models import Transaction
 
-from . import ofx
+from . import common, ofx, tabular
 
-PREVIEW = reverse("ofx-preview")
-IMPORT = reverse("ofx-import")
+PREVIEW = reverse("statement-preview")
+IMPORT = reverse("statement-import")
 
 
 def line(amount, day="20260310", fitid="A1", memo="Mercado Central", name=""):
@@ -91,14 +91,16 @@ class ParserTests(SimpleTestCase):
     def test_rejects_what_it_cannot_import(self):
         for content, message in (
             (b"data;valor\n", ofx.NOT_OFX),
-            (b"<OFX><CCSTMTRS></CCSTMTRS></OFX>", ofx.CREDIT_CARD),
             (b"<OFX><STMTRS></STMTRS><STMTRS></STMTRS></OFX>", ofx.MANY_ACCOUNTS),
-            (statement(), ofx.EMPTY),
-            (statement(line("abc")), ofx.BAD_LINE.format(number=1)),
-            (statement(line("-1.00", day="20261340")), ofx.BAD_LINE.format(number=1)),
-            (statement(line("NaN")), ofx.BAD_LINE.format(number=1)),
+            (statement(), common.EMPTY),
+            (statement(line("abc")), common.BAD_LINE.format(number=1)),
+            (
+                statement(line("-1.00", day="20261340")),
+                common.BAD_LINE.format(number=1),
+            ),
+            (statement(line("NaN")), common.BAD_LINE.format(number=1)),
         ):
-            with self.assertRaisesMessage(ofx.OFXError, message):
+            with self.assertRaisesMessage(common.ParseError, message):
                 ofx.parse(content)
 
 
@@ -483,3 +485,243 @@ class MatchingTests(ImportTestCase):
             )
             self.assertEqual(response.status_code, 400, pk)
         self.assertFalse(Transaction.objects.exists())
+
+
+def csv_file(*rows, delimiter=";"):
+    return "\n".join(delimiter.join(row) for row in rows).encode()
+
+
+class CSVParserTests(SimpleTestCase):
+    def parsed(self, content, columns=None):
+        return [
+            (item.date, str(item.amount), item.description)
+            for item in tabular.parse(content, columns)
+        ]
+
+    def test_brazilian_format_with_semicolon(self):
+        content = csv_file(
+            ("Data", "Histórico", "Valor (R$)"),
+            ("10/03/2026", "Mercado", "-1.234,56"),
+            ("11/03/26", "Depósito", "100,00"),
+        )
+        self.assertEqual(
+            self.parsed(content),
+            [
+                (date(2026, 3, 10), "-1234.56", "Mercado"),
+                (date(2026, 3, 11), "100.00", "Depósito"),
+            ],
+        )
+
+    def test_english_headers_with_comma_and_quotes(self):
+        content = b'date,title,amount\n2026-03-10,"Loja, Centro",45.90\n'
+        self.assertEqual(
+            self.parsed(content), [(date(2026, 3, 10), "45.90", "Loja, Centro")]
+        )
+
+    def test_credit_and_debit_columns_preamble_and_footer(self):
+        content = csv_file(
+            ("Extrato da conta", "", "", ""),
+            ("Data", "Descrição", "Crédito", "Débito"),
+            ("10/03/2026", "Venda", "50,00", ""),
+            ("11/03/2026", "Conta", "", "-20,00"),
+            ("", "Saldo final", "30,00", ""),
+        )
+        self.assertEqual([row[1] for row in self.parsed(content)], ["50.00", "-20.00"])
+
+    def test_uses_the_bank_identifier_when_present(self):
+        content = csv_file(
+            ("Data", "Valor", "Identificador", "Descrição"),
+            ("10/03/2026", "-5,00", "abc-1", "Café"),
+        )
+        self.assertEqual(tabular.parse(content)[0].external_id, "abc-1:20260310:-5.00")
+
+    def test_unknown_columns_can_be_indicated(self):
+        content = csv_file(("Quando", "Quanto", "Onde"), ("10/03/2026", "-5,00", "Bar"))
+        with self.assertRaises(tabular.UnknownColumns) as raised:
+            tabular.parse(content)
+        self.assertEqual(raised.exception.columns, ["Quando", "Quanto", "Onde"])
+        columns = {"date": "Quando", "amount": "Quanto", "description": "Onde"}
+        self.assertEqual(self.parsed(content, columns)[0][2], "Bar")
+
+    def test_rejects_pdf_binary_and_bad_values(self):
+        for content in (b"%PDF-1.7", b"a\x00b", b"", b"nada"):
+            with self.assertRaises(common.ParseError):
+                tabular.parse(content)
+        content = csv_file(("Data", "Valor", "Descrição"), ("31/02/2026", "1", "x"))
+        with self.assertRaisesMessage(
+            common.ParseError, common.BAD_LINE.format(number=1)
+        ):
+            tabular.parse(content)
+
+
+def card_statement(*lines):
+    return statement(*lines).replace(b"STMTRS>", b"CCSTMTRS>")
+
+
+class CardImportTests(ImportTestCase):
+    def setUp(self):
+        super().setUp()
+        self.card = Account.objects.create(
+            user=self.user,
+            name="Visa",
+            type=Account.Type.CREDIT_CARD,
+            credit_limit="100.00",
+            closing_day=25,
+            due_day=5,
+        )
+
+    def read(self, content, account=None, **extra):
+        return self.client.post(
+            PREVIEW,
+            {
+                "account": (account or self.card).pk,
+                "file": SimpleUploadedFile("fatura", content),
+                **extra,
+            },
+            format="multipart",
+        )
+
+    def send(self, item, invoice_month=None, **changes):
+        data = {
+            key: item[key]
+            for key in ("external_id", "date", "amount", "type", "description")
+        }
+        data.update(changes)
+        body = {"account": self.card.pk, "lines": [data]}
+        if invoice_month:
+            body["invoice_month"] = invoice_month
+        return self.client.post(IMPORT, body)
+
+    def test_purchase_goes_to_the_invoice_by_date_even_above_the_limit(self):
+        [item] = self.read(card_statement(line("-250.00"))).data["lines"]
+        self.assertEqual(self.send(item).status_code, 201)
+        purchase = Transaction.objects.get()
+        self.assertEqual(
+            (purchase.type, purchase.account, purchase.invoice_month),
+            ("expense", self.card, date(2026, 3, 1)),
+        )
+
+    def test_chosen_invoice_overrides_the_date(self):
+        [item] = self.read(card_statement(line("-10.00"))).data["lines"]
+        self.send(item, invoice_month="2026-05")
+        self.assertEqual(Transaction.objects.get().invoice_month, date(2026, 5, 1))
+
+    def test_inverted_file_keeps_the_same_identifier(self):
+        content = card_statement(line("10.00"))
+        [straight] = self.read(content).data["lines"]
+        [inverted] = self.read(content, invert=True).data["lines"]
+        self.assertEqual((straight["type"], inverted["type"]), ("income", "expense"))
+        self.assertEqual(straight["external_id"], inverted["external_id"])
+
+    def test_installment_is_settled_by_invoice_without_moving_its_date(self):
+        self.card.credit_limit = "1000.00"
+        self.card.save()
+        self.client.post(
+            reverse("installment-list-create"),
+            {
+                "account": self.card.pk,
+                "description": "TV",
+                "total_amount": "300.00",
+                "installment_count": 3,
+                "first_due_date": "2026-01-10",
+            },
+        )
+        first, _, third = Transaction.objects.order_by("installment_number")
+        # Sem a fatura, o "3/3" da descrição não deixa conciliar com a parcela 1.
+        content = card_statement(line("-100.00", day="20260110", memo="TV 3/3"))
+        [item] = self.read(content).data["lines"]
+        self.assertNotEqual((item["match"] or {}).get("id"), first.pk)
+        # O extrato traz a parcela 3 com a data da compra original.
+        content = card_statement(line("-100.00", day="20260110", memo="TV 3/3"))
+        [item] = self.read(content, invoice_month="2026-03").data["lines"]
+        self.assertEqual((item["status"], item["match"]["id"]), ("match", third.pk))
+        response = self.send(
+            item, invoice_month="2026-03", action="match", transaction=third.pk
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        matched = Transaction.objects.get(pk=third.pk)
+        self.assertEqual(
+            (matched.status, matched.invoice_month, matched.transaction_date),
+            ("paid", third.invoice_month, third.transaction_date),
+        )
+
+    def test_credit_needs_a_choice_and_can_refund_a_purchase(self):
+        purchase = self.transaction(
+            "expense", "80.00", account=self.card, description="Loja Azul"
+        )
+        content = card_statement(
+            line("30.00", day="20260312", fitid="r", memo="Estorno Loja Azul")
+        )
+        [item] = self.read(content).data["lines"]
+        self.assertEqual(item["suggested_action"], "refund")
+        self.assertEqual(item["refunds"][0]["id"], purchase.pk)
+        self.assertEqual(self.send(item).status_code, 400)  # criar receita
+        response = self.send(item, action="refund", transaction=purchase.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        refund = Transaction.objects.get(type="refund")
+        self.assertEqual(
+            (refund.refund_of, refund.amount, refund.account),
+            (purchase, Decimal("30.00"), self.card),
+        )
+        self.assertEqual(self.read(content).data["lines"][0]["status"], "imported")
+
+    def test_payment_seen_on_the_card_pays_the_invoice_once(self):
+        self.transaction("expense", "80.00", account=self.card)
+        content = card_statement(line("80.00", day="20260405", memo="Pagamento"))
+        [item] = self.read(content).data["lines"]
+        self.assertIsNone(item["suggested_action"])
+        response = self.send(item, action="transfer", counterpart=self.checking.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        payment = Transaction.objects.get(type="transfer")
+        self.assertEqual(payment.invoice_month, date(2026, 3, 1))
+        self.assertEqual(self.read(content).data["lines"][0]["status"], "imported")
+        # No extrato da conta, o mesmo pagamento é reconhecido.
+        out = self.read(
+            statement(line("-80.00", day="20260405", fitid="c")), self.checking
+        )
+        self.assertEqual(out.data["lines"][0]["status"], "match")
+
+    def test_file_and_account_must_be_of_the_same_kind(self):
+        self.assertIn("account", self.read(statement(line("-1.00"))).data)
+        response = self.read(card_statement(line("-1.00")), self.checking)
+        self.assertIn("account", response.data)
+        response = self.read(
+            statement(line("-1.00")), self.checking, invoice_month="2026-03"
+        )
+        self.assertIn("invoice_month", response.data)
+
+
+class CSVImportTests(ImportTestCase):
+    content = csv_file(
+        ("Data", "Valor", "Descrição"), ("10/03/2026", "-45,90", "Mercado Central")
+    )
+
+    def test_imports_and_does_not_repeat(self):
+        self.assertEqual(self.confirm(self.lines_of(self.content)).status_code, 201)
+        self.assertEqual(self.lines_of(self.content)[0]["status"], "imported")
+
+    def test_same_period_in_another_format_is_flagged(self):
+        self.confirm(self.lines_of(statement(line("-45.90"))))
+        [item] = self.lines_of(self.content)
+        self.assertEqual(item["status"], "possible_duplicate")
+
+    def test_unknown_columns_are_listed_and_accepted_when_indicated(self):
+        content = csv_file(("Quando", "Quanto", "Onde"), ("10/03/2026", "-5,00", "Bar"))
+        response = self.preview(content)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            [str(name) for name in response.data["columns"]],
+            ["Quando", "Quanto", "Onde"],
+        )
+        response = self.client.post(
+            PREVIEW,
+            {
+                "account": self.checking.pk,
+                "file": SimpleUploadedFile("e.csv", content),
+                "date_column": "Quando",
+                "amount_column": "Quanto",
+                "description_column": "Onde",
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
