@@ -33,3 +33,5 @@ Thumbs.db
 # Extratos bancários têm dados reais: nunca versionar.
 *.ofx
 *.OFX
+*.csv
+*.CSV
