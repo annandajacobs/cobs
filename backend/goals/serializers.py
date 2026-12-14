@@ -5,9 +5,9 @@ from rest_framework import serializers
 
 from accounts.models import Account
 from accounts.selectors import accounts_for
+from config.fields import OwnedRelatedField
 from reports.serializers import money
 from transactions.models import Transaction
-from transactions.serializers import OwnedRelatedField
 
 from . import selectors, services
 from .models import Goal, GoalContribution

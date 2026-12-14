@@ -1,8 +1,8 @@
 from rest_framework import serializers
 
 from categories.models import Category
+from config.fields import OwnedRelatedField
 from reports.serializers import MonthField, money
-from transactions.serializers import OwnedRelatedField
 
 from . import selectors, services
 from .models import Budget

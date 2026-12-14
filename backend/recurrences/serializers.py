@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from accounts.models import Account
 from categories.models import Category
-from transactions.serializers import OwnedRelatedField
+from config.fields import OwnedRelatedField
 
 from . import services
 from .models import RecurringTransaction

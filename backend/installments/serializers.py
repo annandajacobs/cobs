@@ -3,8 +3,9 @@ from rest_framework import serializers
 from accounts.models import Account
 from categories.models import Category
 from config import schedule
+from config.fields import OwnedRelatedField
 from reports.serializers import money
-from transactions.serializers import OwnedRelatedField, TransactionSerializer
+from transactions.serializers import TransactionSerializer
 
 from . import selectors, services
 from .models import InstallmentPurchase
