@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { mockApi } from './api'
 import { accounts, loggedInRoutes, visa } from './fixtures'
@@ -12,6 +12,7 @@ const base = {
   invoice: null,
   suggested_category: null,
   suggested_account: null,
+  refunds: [],
 }
 
 const lines = [
@@ -64,8 +65,8 @@ const lines = [
 const routes = () => ({
   ...loggedInRoutes(),
   'GET /accounts/': { data: [...accounts, visa] },
-  'POST /imports/ofx/preview/': { data: { lines } },
-  'POST /imports/ofx/': { status: 201, data: { created: 3, matched: 1, skipped: 0 } },
+  'POST /imports/preview/': { data: { lines } },
+  'POST /imports/': { status: 201, data: { created: 3, matched: 1, skipped: 0 } },
 })
 
 async function readStatement() {
@@ -73,7 +74,7 @@ async function readStatement() {
   const select = await screen.findByLabelText('Conta')
   await view.user.selectOptions(select, 'Corrente')
   await view.user.upload(
-    screen.getByLabelText('Arquivo OFX'),
+    screen.getByLabelText('Arquivo OFX ou CSV'),
     new File(['<OFX>'], 'extrato.ofx'),
   )
   await view.user.click(screen.getByRole('button', { name: 'Ler extrato' }))
@@ -91,12 +92,12 @@ describe('importação de extrato', () => {
     )
   })
 
-  it('só oferece contas que não são cartão nem inativas', async () => {
+  it('oferece contas e cartões ativos', async () => {
     mockApi(routes())
     renderApp('/movimentacoes/importar')
     const select = within(await screen.findByLabelText('Conta'))
     expect(select.getByRole('option', { name: 'Corrente' })).toBeInTheDocument()
-    expect(select.queryByRole('option', { name: 'Visa' })).not.toBeInTheDocument()
+    expect(select.getByRole('option', { name: 'Visa (cartão)' })).toBeInTheDocument()
     expect(select.queryByRole('option', { name: 'Antiga' })).not.toBeInTheDocument()
   })
 
@@ -112,8 +113,8 @@ describe('importação de extrato', () => {
     expect(screen.getByLabelText('Categoria de Debito Luz')).toBeDisabled()
     expect(screen.getByLabelText('O que fazer com Pagto Fatura')).toHaveValue('invoice')
     expect(screen.getByLabelText('O que fazer com Aplicacao')).toHaveValue('transfer:2')
-    expect(api.find('POST', '/imports/ofx/preview/')[0].data).toBeInstanceOf(FormData)
-    expect(api.find('POST', '/imports/ofx/')).toHaveLength(0)
+    expect(api.find('POST', '/imports/preview/')[0].data).toBeInstanceOf(FormData)
+    expect(api.find('POST', '/imports/')).toHaveLength(0)
   })
 
   it('envia cada linha com os dados da sua ação', async () => {
@@ -123,7 +124,7 @@ describe('importação de extrato', () => {
     await user.click(screen.getByRole('button', { name: 'Confirmar 4 linhas' }))
 
     expect(await screen.findByText(/3 lançamentos criados, 1 conciliados/)).toBeInTheDocument()
-    const sent = api.find('POST', '/imports/ofx/')[0].data as {
+    const sent = api.find('POST', '/imports/')[0].data as {
       account: number
       lines: Record<string, unknown>[]
     }
@@ -145,8 +146,8 @@ describe('importação de extrato', () => {
     await user.selectOptions(screen.getByLabelText('Categoria de Debito Luz'), 'Mercado')
     await user.click(screen.getByRole('button', { name: 'Confirmar 4 linhas' }))
 
-    await vi.waitFor(() => expect(api.find('POST', '/imports/ofx/')).toHaveLength(1))
-    const sent = api.find('POST', '/imports/ofx/')[0].data as { lines: unknown[] }
+    await vi.waitFor(() => expect(api.find('POST', '/imports/')).toHaveLength(1))
+    const sent = api.find('POST', '/imports/')[0].data as { lines: unknown[] }
     expect(sent.lines[1]).toMatchObject({ action: 'create', category: 20 })
   })
 
@@ -162,18 +163,106 @@ describe('importação de extrato', () => {
   it('mostra o erro do arquivo devolvido pela API', async () => {
     mockApi({
       ...routes(),
-      'POST /imports/ofx/preview/': {
+      'POST /imports/preview/': {
         status: 400,
         data: { file: ['O arquivo não parece ser um extrato OFX.'] },
       },
     })
     const { user } = renderApp('/movimentacoes/importar')
     await user.selectOptions(await screen.findByLabelText('Conta'), 'Corrente')
-    await user.upload(screen.getByLabelText('Arquivo OFX'), new File(['x'], 'x.ofx'))
+    await user.upload(screen.getByLabelText('Arquivo OFX ou CSV'), new File(['x'], 'x.ofx'))
     await user.click(screen.getByRole('button', { name: 'Ler extrato' }))
 
     await vi.waitFor(() =>
       expect(screen.getByText('O arquivo não parece ser um extrato OFX.')).toBeInTheDocument(),
     )
+  })
+
+  it('no cartão, pede a escolha para um crédito e envia a fatura do arquivo', async () => {
+    const api = mockApi({
+      ...routes(),
+      'POST /imports/preview/': {
+        data: {
+          lines: [
+            {
+              ...base,
+              external_id: 'p',
+              date: '2026-03-10',
+              amount: '80.00',
+              type: 'income',
+              description: 'Pagamento recebido',
+              suggested_action: null,
+            },
+            {
+              ...base,
+              external_id: 'r',
+              date: '2026-03-12',
+              amount: '30.00',
+              type: 'income',
+              description: 'Estorno Loja',
+              suggested_action: 'refund',
+              refunds: [{ id: 9, description: 'Loja', date: '2026-03-01', amount: '80.00' }],
+            },
+          ],
+        },
+      },
+    })
+    const { user } = renderApp('/movimentacoes/importar')
+    await user.selectOptions(await screen.findByLabelText('Conta'), 'Visa (cartão)')
+    fireEvent.change(screen.getByLabelText('Fatura do arquivo (opcional)'), {
+      target: { value: '2026-03' },
+    })
+    await user.upload(screen.getByLabelText('Arquivo OFX ou CSV'), new File(['<OFX>'], 'f.ofx'))
+    await user.click(screen.getByRole('button', { name: 'Ler extrato' }))
+
+    const payment = await screen.findByLabelText('O que fazer com Pagamento recebido')
+    expect(payment).toHaveValue('')
+    expect(screen.getByLabelText('Importar Pagamento recebido')).not.toBeChecked()
+    expect(within(payment).queryByRole('option', { name: /Criar/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('O que fazer com Estorno Loja')).toHaveValue('refund:9')
+
+    await user.click(screen.getByLabelText('Importar Pagamento recebido'))
+    expect(screen.getByRole('button', { name: 'Confirmar 2 linhas' })).toBeDisabled()
+    await user.selectOptions(payment, 'Pagamento feito por Corrente')
+    await user.click(screen.getByRole('button', { name: 'Confirmar 2 linhas' }))
+
+    await vi.waitFor(() => expect(api.find('POST', '/imports/')).toHaveLength(1))
+    expect(api.find('POST', '/imports/')[0].data).toMatchObject({
+      account: 4,
+      invoice_month: '2026-03',
+      lines: [
+        { action: 'transfer', counterpart: 1 },
+        { action: 'refund', transaction: 9 },
+      ],
+    })
+  })
+
+  it('pede as colunas de um CSV não reconhecido e as envia', async () => {
+    const api = mockApi({
+      ...routes(),
+      'POST /imports/preview/': (call) =>
+        (call.data as FormData).get('date_column')
+          ? { data: { lines } }
+          : {
+              status: 400,
+              data: {
+                file: ['Colunas do CSV não reconhecidas.'],
+                columns: ['Quando', 'Quanto', 'Onde'],
+              },
+            },
+    })
+    const { user } = renderApp('/movimentacoes/importar')
+    await user.selectOptions(await screen.findByLabelText('Conta'), 'Corrente')
+    await user.upload(screen.getByLabelText('Arquivo OFX ou CSV'), new File(['a'], 'e.csv'))
+    await user.click(screen.getByRole('button', { name: 'Ler extrato' }))
+
+    await user.selectOptions(await screen.findByLabelText('Coluna da data'), 'Quando')
+    await user.selectOptions(screen.getByLabelText('Coluna do valor'), 'Quanto')
+    await user.selectOptions(screen.getByLabelText('Coluna da descrição'), 'Onde')
+    await user.click(screen.getByRole('button', { name: 'Ler extrato' }))
+
+    expect(await screen.findByText('Mercado Central')).toBeInTheDocument()
+    const sent = api.find('POST', '/imports/preview/').at(-1)!.data as FormData
+    expect(sent.get('amount_column')).toBe('Quanto')
   })
 })

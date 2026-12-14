@@ -77,8 +77,11 @@ export interface StatementLine {
   amount: string
   type: 'income' | 'expense'
   description: string
-  status: 'new' | 'imported' | 'match'
-  suggested_action: 'create' | 'match' | 'transfer' | 'invoice'
+  status: 'new' | 'imported' | 'match' | 'possible_duplicate'
+  /** Nulo quando não há ação óbvia (crédito no cartão): o usuário escolhe. */
+  suggested_action: 'create' | 'match' | 'transfer' | 'invoice' | 'refund' | null
+  /** Compras que um crédito no cartão pode estar estornando. */
+  refunds: { id: number; description: string; date: string; amount: string }[]
   /** Lançamento existente que corresponde à linha. */
   match: {
     id: number
