@@ -62,6 +62,22 @@ def refunded_total(original, exclude=None):
     return refunds.aggregate(total=Sum("amount", default=Decimal("0")))["total"]
 
 
+def ensure_active(instance, fields=None):
+    """Recusa contas e categorias inativas nos campos informados (todos, se None).
+
+    Vale para movimentações e para o que as gera (regras de recorrência).
+    """
+    errors = {
+        field: message
+        for field, message in _INACTIVE_MESSAGES.items()
+        if (fields is None or field in fields)
+        and getattr(instance, field) is not None
+        and not getattr(instance, field).is_active
+    }
+    if errors:
+        raise ValidationError(errors)
+
+
 def _validate_and_save(transaction, newly_assigned):
     # As CheckConstraints repetem clean(); o banco continua a aplicá-las.
     def validate():
@@ -71,15 +87,7 @@ def _validate_and_save(transaction, newly_assigned):
 
     # Registros inativos não recebem novos vínculos, mas movimentações antigas
     # continuam editáveis.
-    errors = {
-        field: message
-        for field, message in _INACTIVE_MESSAGES.items()
-        if field in newly_assigned
-        and getattr(transaction, field) is not None
-        and not getattr(transaction, field).is_active
-    }
-    if errors:
-        raise ValidationError(errors)
+    ensure_active(transaction, newly_assigned)
 
     return integrity.save(transaction, validate=validate)
 

@@ -60,13 +60,7 @@ def _validate(rule):
         **{field: getattr(rule, field) for field in TEMPLATE_FIELDS},
     )
     sample.full_clean(validate_constraints=False)
-    inactive = {
-        field: message
-        for field, message in transactions._INACTIVE_MESSAGES.items()
-        if getattr(rule, field) is not None and not getattr(rule, field).is_active
-    }
-    if inactive:
-        raise ValidationError(inactive)
+    transactions.ensure_active(rule)
 
 
 def _refresh_status(rule):
