@@ -123,15 +123,18 @@ Cancelar vale só para o que ainda não aconteceu (pendente → cancelada) e pod
 - **Restrições.** Cartões não recebem receitas, não transferem dinheiro e não guardam metas. Uma conta com movimentações não vira cartão (nem deixa de ser).
 - **Saldo.** O saldo do cartão é a dívida (negativo) e entra no patrimônio e no saldo livre; use `used_limit` e `available_limit` para o limite.
 
-**Importação de extrato** (`statements`). Contas que não são cartão importam arquivos OFX (1.x e 2.x, UTF-8 ou Windows-1252, até 2 MB e 2000 lançamentos) em duas etapas: a prévia lê o arquivo sem gravar nada, e a confirmação cria as linhas escolhidas como movimentações realizadas, todas ou nenhuma. Valores positivos viram receitas e negativos, despesas.
+**Importação de extrato** (`statements`). Contas e cartões importam arquivos OFX (1.x e 2.x) ou CSV, em UTF-8 ou Windows-1252, até 2 MB e 2000 lançamentos, em duas etapas: a prévia lê o arquivo sem gravar nada, e a confirmação executa a ação escolhida para cada linha, todas ou nenhuma. Valores positivos são entradas e negativos, saídas; há uma opção para inverter.
 
+- **CSV.** Separador `;`, `,` ou tabulação. As colunas de data, valor (ou crédito e débito) e descrição são reconhecidas pelo cabeçalho; se não forem, o usuário as indica.
+- **Cartão.** Um extrato de cartão só entra em um cartão. A compra vai para a fatura da data, ou para a fatura que o usuário indicar para o arquivo, e não é barrada pelo limite. Um crédito é um estorno de uma compra ou um pagamento feito por uma conta (que quita a fatura quando o valor é o que está em aberto): o usuário escolhe.
+- **Outro formato.** Uma linha com mesmo dia e valor de outra já importada com identificador diferente (OFX e depois CSV) aparece como possível duplicata, desmarcada.
 - **Sem repetição.** Cada linha guarda um `external_id` (FITID, data e valor), único por conta. Reimportar o arquivo, ou um período que se sobrepõe, não duplica. Excluir a movimentação permite importá-la de novo.
 - **Conciliação.** A prévia sugere um destino para cada linha, e o usuário pode trocar. A confirmação confere tudo de novo no servidor.
   - *Conciliar:* a linha é ligada a um lançamento da conta com o mesmo sentido e o mesmo valor, sem criar outro. Um pendente (recorrência, parcela) a até 5 dias passa a realizado na data do extrato; um realizado a até 3 dias não muda.
   - *Pagar fatura:* uma saída igual ao valor em aberto de uma fatura (de 10 dias antes do fechamento a 30 dias depois do vencimento) paga essa fatura.
   - *Transferência:* é lançada uma vez só. No extrato da outra conta, a linha é reconhecida e conciliada com ela.
 - **Categorias sugeridas.** A usada por último em uma movimentação do mesmo tipo com a mesma descrição, ignorando maiúsculas, acentos, números e pontuação. Vale o mesmo para sugerir uma transferência já importada antes. São regras simples, sem IA.
-- **Limites.** O valor precisa ser exatamente igual (uma recorrência de valor variável não é reconhecida); pagamento parcial de fatura não é conciliado; não importa fatura de cartão nem CSV.
+- **Limites.** O valor precisa ser exatamente igual (uma recorrência de valor variável não é reconhecida); pagamento parcial de fatura não é conciliado; uma linha de parcela sem compra parcelada cadastrada entra como despesa comum.
 
 ## API
 
@@ -161,8 +164,8 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/recurrences/generate/` | POST | Gera as ocorrências devidas |
 | `/api/installments/` e `<id>/` | GET, POST, DELETE | Compras parceladas e parcelas |
 | `/api/installments/<id>/cancel/` | POST | Cancela as parcelas pendentes |
-| `/api/imports/ofx/preview/` | POST (`multipart`) | Lê um extrato OFX sem gravar |
-| `/api/imports/ofx/` | POST | Executa a ação de cada linha escolhida |
+| `/api/imports/preview/` | POST (`multipart`) | Lê um extrato OFX ou CSV sem gravar |
+| `/api/imports/` | POST | Executa a ação de cada linha escolhida |
 
 A listagem de movimentações é paginada (`page`, `page_size`) e aceita `date_from`, `date_to`, `type`, `status`, `account`, `category`, `recurrence`, `installment_purchase`, `search` e `ordering`.
 

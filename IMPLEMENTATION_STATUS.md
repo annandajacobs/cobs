@@ -56,9 +56,9 @@ As regras estão em [README.md](README.md#regras-financeiras).
 
 | Item | Status |
 |---|---|
-| OFX em contas (exceto cartão), com prévia e sem duplicar | Concluído |
+| OFX em contas, com prévia e sem duplicar | Concluído |
 | Conciliação com pendentes, faturas e transferências; categorias sugeridas | Concluído |
-| OFX de cartão e CSV | Pendente |
+| OFX de cartão e CSV (contas e cartões) | Concluído |
 
 ## Verificação
 
@@ -88,8 +88,8 @@ As regras estão em [README.md](README.md#regras-financeiras).
 - Contas trazem `credit_limit`, `closing_day`, `due_day`, `used_limit` e
   `available_limit` (nulos fora de cartões). Movimentações trazem
   `invoice_month`. Novas rotas de faturas em `/api/accounts/<id>/invoices/`.
-- Novas rotas `/api/imports/ofx/preview/` (única que aceita `multipart`) e
-  `/api/imports/ofx/`. Cada linha da confirmação tem uma `action`
+- Novas rotas `/api/imports/preview/` (única que aceita `multipart`) e
+  `/api/imports/` (antes `/api/imports/ofx/...`). Cada linha da confirmação tem uma `action`
   (`create`, `match`, `transfer`, `invoice`) e o resultado traz `matched`.
 - Metas exigem `account`. Contas trazem `reserved_balance` e
   `available_balance`; o resumo traz `reserved_for_goals` e
