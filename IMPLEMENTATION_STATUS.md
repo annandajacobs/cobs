@@ -60,6 +60,15 @@ As regras estão em [README.md](README.md#regras-financeiras).
 | Conciliação com pendentes, faturas e transferências; categorias sugeridas | Concluído |
 | OFX de cartão e CSV (contas e cartões) | Concluído |
 
+## Assistente de IA
+
+| Item | Status |
+|---|---|
+| Ferramentas de leitura, laço com a API do Gemini e tela de conversa | Concluído |
+| Perguntas de avaliação e comando `eval_assistant` | Concluído |
+| Avaliação na API real (`gemini-3.5-flash-lite`, 14/12/2026) | 22/22 aprovadas |
+| Ações com confirmação e registro de auditoria | Não iniciado |
+
 ## Verificação
 
 - Backend: testes da API, das regras de negócio e de concorrência real no
@@ -112,7 +121,8 @@ As regras estão em [README.md](README.md#regras-financeiras).
       (as ocorrências geradas contam como pendentes).
 - [ ] Vincular um aporte de meta a uma movimentação pela tela (a API já aceita).
 - [ ] Agendar `generate_recurrences` no ambiente de produção.
-- [ ] Agente de IA (fora do escopo atual): ferramentas sobre `services` e `selectors`.
+- [ ] `eval_assistant` esperar e tentar de novo quando a API devolver limite de uso (429).
+- [ ] Assistente com ações confirmadas pelo usuário e registro de auditoria.
 
 ## Limitações conhecidas
 

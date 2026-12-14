@@ -166,12 +166,31 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/installments/<id>/cancel/` | POST | Cancela as parcelas pendentes |
 | `/api/imports/preview/` | POST (`multipart`) | Lê um extrato OFX ou CSV sem gravar |
 | `/api/imports/` | POST | Executa a ação de cada linha escolhida |
+| `/api/assistant/` | GET | Informa se o assistente está ligado |
+| `/api/assistant/chat/` | POST | Responde à última pergunta da conversa |
 
 A listagem de movimentações é paginada (`page`, `page_size`) e aceita `date_from`, `date_to`, `type`, `status`, `account`, `category`, `recurrence`, `installment_purchase`, `search` e `ordering`.
 
-## Preparação para o agente de IA
+## Assistente de IA
 
-Um agente futuro deve usar `services` e `selectors` (ou a API), sempre em nome do usuário autenticado, sem acesso direto ao banco. Todas essas funções recebem o usuário ou um registro já filtrado por ele; nunca aceite o id do usuário vindo do modelo de linguagem.
+A tela **Assistente** responde perguntas sobre os dados do próprio usuário, usando a API do Gemini, do Google. Nesta etapa ele só consulta: não cria, altera nem apaga nada.
+
+Vem desligado. Para ligar:
+
+1. Crie uma chave no [Google AI Studio](https://aistudio.google.com/apikey).
+2. Defina `GEMINI_API_KEY` e `ASSISTANT_ENABLED=True` em `backend/.env` e reinicie a API.
+
+**Privacidade.** Perguntas, respostas anteriores da conversa e os dados consultados (nomes de contas e categorias, descrições, valores e datas) são enviados ao Google. Nome e e-mail do cadastro não são. A tela pede o aceite antes do primeiro uso, e a conversa não é salva no COBS. No nível gratuito da API do Gemini, o Google pode usar o conteúdo enviado para melhorar seus produtos, inclusive com revisão humana; para dados financeiros reais, use um projeto com faturamento ativo e confira os termos atuais.
+
+**Como funciona** (`assistant`).
+- O modelo não acessa o banco: ele pede uma das ferramentas de [tools.py](backend/assistant/tools.py) (resumo, categorias, evolução, contas, movimentações, orçamentos, metas, faturas, compromissos), que usam os `selectors`.
+- O usuário vem da sessão. Nenhuma ferramenta recebe id de usuário, parâmetros desconhecidos são recusados e cada execução roda em uma transação somente leitura.
+- Somas são feitas no banco, não pelo modelo.
+- O laço de chamadas é escrito à mão (a chamada automática de funções do SDK fica desligada), para que a etapa com ações possa pedir confirmação antes de gravar.
+- Modelo padrão `gemini-3.5-flash-lite` (`ASSISTANT_MODEL`). `ASSISTANT_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`) ajusta o raciocínio; vazio usa o padrão do modelo.
+- Limite de 10 perguntas por minuto por usuário (`ASSISTANT_THROTTLE_RATE`).
+
+**Avaliação.** `python manage.py eval_assistant --confirm` faz as perguntas de [evaluation.py](backend/assistant/evaluation.py) sobre um cenário fictício, que não fica no banco, e confere os valores nas respostas. Cada execução consome a cota da chave (e é cobrada fora do nível gratuito). Use `--only 1 2` para poucas perguntas e `--model` ou `--thinking` para comparar. Os testes automatizados usam um cliente falso e não chamam a API.
 
 ## Produção
 
