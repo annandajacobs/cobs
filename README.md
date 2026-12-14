@@ -126,8 +126,12 @@ Cancelar vale só para o que ainda não aconteceu (pendente → cancelada) e pod
 **Importação de extrato** (`statements`). Contas que não são cartão importam arquivos OFX (1.x e 2.x, UTF-8 ou Windows-1252, até 2 MB e 2000 lançamentos) em duas etapas: a prévia lê o arquivo sem gravar nada, e a confirmação cria as linhas escolhidas como movimentações realizadas, todas ou nenhuma. Valores positivos viram receitas e negativos, despesas.
 
 - **Sem repetição.** Cada linha guarda um `external_id` (FITID, data e valor), único por conta. Reimportar o arquivo, ou um período que se sobrepõe, não duplica. Excluir a movimentação permite importá-la de novo.
-- **Possível duplicata.** Uma linha com o mesmo dia, valor e sentido de um lançamento manual (inclusive transferência) vem desmarcada.
-- **Ainda não faz.** Não concilia com recorrências e parcelas em outra data, não reconhece o pagamento de fatura (use "Pagar fatura"), não une a transferência que aparece nos extratos de duas contas, não sugere categorias e não importa fatura de cartão nem CSV.
+- **Conciliação.** A prévia sugere um destino para cada linha, e o usuário pode trocar. A confirmação confere tudo de novo no servidor.
+  - *Conciliar:* a linha é ligada a um lançamento da conta com o mesmo sentido e o mesmo valor, sem criar outro. Um pendente (recorrência, parcela) a até 5 dias passa a realizado na data do extrato; um realizado a até 3 dias não muda.
+  - *Pagar fatura:* uma saída igual ao valor em aberto de uma fatura (de 10 dias antes do fechamento a 30 dias depois do vencimento) paga essa fatura.
+  - *Transferência:* é lançada uma vez só. No extrato da outra conta, a linha é reconhecida e conciliada com ela.
+- **Categorias sugeridas.** A usada por último em uma movimentação do mesmo tipo com a mesma descrição, ignorando maiúsculas, acentos, números e pontuação. Vale o mesmo para sugerir uma transferência já importada antes. São regras simples, sem IA.
+- **Limites.** O valor precisa ser exatamente igual (uma recorrência de valor variável não é reconhecida); pagamento parcial de fatura não é conciliado; não importa fatura de cartão nem CSV.
 
 ## API
 
@@ -158,7 +162,7 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/installments/` e `<id>/` | GET, POST, DELETE | Compras parceladas e parcelas |
 | `/api/installments/<id>/cancel/` | POST | Cancela as parcelas pendentes |
 | `/api/imports/ofx/preview/` | POST (`multipart`) | Lê um extrato OFX sem gravar |
-| `/api/imports/ofx/` | POST | Importa as linhas escolhidas |
+| `/api/imports/ofx/` | POST | Executa a ação de cada linha escolhida |
 
 A listagem de movimentações é paginada (`page`, `page_size`) e aceita `date_from`, `date_to`, `type`, `status`, `account`, `category`, `recurrence`, `installment_purchase`, `search` e `ordering`.
 
