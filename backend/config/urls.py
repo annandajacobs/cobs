@@ -16,5 +16,6 @@ urlpatterns = [
     path("api/recurrences/", include("recurrences.urls")),
     path("api/installments/", include("installments.urls")),
     path("api/imports/", include("statements.urls")),
+    path("api/assistant/", include("assistant.urls")),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
 ]

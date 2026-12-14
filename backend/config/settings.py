@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     "recurrences",
     "installments",
     "statements",
+    "assistant",
 ]
 
 AUTH_USER_MODEL = "users.User"
@@ -156,7 +157,10 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "config.api.DefaultPagination",
     "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    "DEFAULT_THROTTLE_RATES": {"auth": os.getenv("AUTH_THROTTLE_RATE", "10/min")},
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": os.getenv("AUTH_THROTTLE_RATE", "10/min"),
+        "assistant": os.getenv("ASSISTANT_THROTTLE_RATE", "10/min"),
+    },
     "EXCEPTION_HANDLER": "config.api.exception_handler",
 }
 
@@ -175,6 +179,16 @@ SPECTACULAR_SETTINGS = {
         "CategoryTypeEnum": "categories.models.Category.Type",
     },
 }
+
+
+# Assistente (API do Gemini). Desligado por padrão: ao ligar, perguntas e dados
+# financeiros consultados são enviados ao Google. A chave é lida pelo SDK
+# (GEMINI_API_KEY ou GOOGLE_API_KEY).
+
+ASSISTANT_ENABLED = env_bool("ASSISTANT_ENABLED", False)
+ASSISTANT_MODEL = os.getenv("ASSISTANT_MODEL", "gemini-3.5-flash-lite")
+# Vazio usa o padrão do modelo; senão minimal, low, medium ou high.
+ASSISTANT_THINKING_LEVEL = os.getenv("ASSISTANT_THINKING_LEVEL", "")
 
 
 # Segurança em produção
