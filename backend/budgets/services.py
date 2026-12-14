@@ -3,7 +3,7 @@
 from django.core.exceptions import ValidationError
 
 from config import integrity
-from reports.selectors import add_months
+from config.schedule import add_months
 
 from .models import Budget
 

@@ -8,7 +8,7 @@ Estornos reduzem as despesas do mês em que o dinheiro volta (e da categoria da
 compra original); o mês da compra permanece como aconteceu.
 """
 
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 
 from django.db.models import Case, F, Q, Sum, When
@@ -16,6 +16,7 @@ from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
 from accounts.selectors import accounts_for
+from config.schedule import add_months
 from transactions.models import Transaction
 
 ZERO = Decimal("0.00")
@@ -30,11 +31,6 @@ NET_SPENDING = Case(When(type=REFUND, then=-F("amount")), default=F("amount"))
 
 def current_month():
     return timezone.localdate().replace(day=1)
-
-
-def add_months(month, delta):
-    index = month.year * 12 + month.month - 1 + delta
-    return date(index // 12, index % 12 + 1, 1)
 
 
 def period(user, start, end):

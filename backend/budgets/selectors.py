@@ -17,10 +17,10 @@ from decimal import Decimal
 
 from django.db.models import Sum
 
+from config.schedule import add_months
 from reports.selectors import (
     NET_SPENDING,
     SPENDING_TYPES,
-    add_months,
     current_month,
     period,
 )
