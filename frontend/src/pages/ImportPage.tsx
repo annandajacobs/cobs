@@ -4,17 +4,52 @@ import { parseApiError } from '../api/client'
 import { useAccounts, useCategories, useChange } from '../api/hooks'
 import type { StatementLine } from '../api/types'
 import { Field, FormError, Loading, LoadError } from '../components/ui'
-import { money, plainDate } from '../lib/format'
+import { money, monthLabel, plainDate } from '../lib/format'
 
-const STATUS = {
-  new: 'Novo',
-  imported: 'Já importado',
-  possible_duplicate: 'Possível duplicata',
-} as const
+function statusLabel({ status, match }: StatementLine) {
+  if (status === 'imported') return 'Já importado'
+  if (status === 'new') return 'Novo'
+  return match?.status === 'pending' ? 'Pendente prevista' : 'Já lançado'
+}
 
 interface Row extends StatementLine {
   selected: boolean
   category: string
+  /** `create`, `match`, `invoice` ou `transfer:<conta>`. */
+  action: string
+}
+
+const toRow = (line: StatementLine): Row => ({
+  ...line,
+  selected: line.status !== 'imported',
+  category: line.suggested_category ? String(line.suggested_category) : '',
+  action:
+    line.suggested_action === 'transfer'
+      ? `transfer:${line.suggested_account}`
+      : line.suggested_action,
+})
+
+/** O que a API precisa para cada ação. */
+function payload(row: Row) {
+  const [action, account] = row.action.split(':')
+  const base = {
+    external_id: row.external_id,
+    date: row.date,
+    amount: row.amount,
+    type: row.type,
+    description: row.description,
+    action,
+  }
+  if (action === 'match') return { ...base, transaction: row.match!.id }
+  if (action === 'transfer') return { ...base, counterpart: Number(account) }
+  if (action === 'invoice') return { ...base, card: row.invoice!.card, month: row.invoice!.month }
+  return { ...base, category: row.category ? Number(row.category) : null }
+}
+
+interface Result {
+  created: number
+  matched: number
+  skipped: number
 }
 
 function errorText(error: unknown) {
@@ -30,13 +65,15 @@ function Review({
 }: {
   account: number
   initial: StatementLine[]
-  onDone: (result: { created: number; skipped: number }) => void
+  onDone: (result: Result) => void
 }) {
+  const accounts = useAccounts()
   const categories = useCategories()
   const change = useChange()
-  // Só o que é novo vem marcado; possíveis duplicatas ficam a critério do usuário.
-  const [rows, setRows] = useState<Row[]>(() =>
-    initial.map((line) => ({ ...line, selected: line.status === 'new', category: '' })),
+  const [rows, setRows] = useState<Row[]>(() => initial.map(toRow))
+  // Contas que podem ser a outra ponta de uma transferência.
+  const others = (accounts.data ?? []).filter(
+    (a) => a.id !== account && a.is_active && a.type !== 'credit_card',
   )
   const selected = rows.filter((row) => row.selected)
 
@@ -48,17 +85,7 @@ function Review({
       {
         method: 'post',
         url: '/imports/ofx/',
-        data: {
-          account,
-          lines: selected.map((row) => ({
-            external_id: row.external_id,
-            date: row.date,
-            amount: row.amount,
-            type: row.type,
-            description: row.description,
-            category: row.category ? Number(row.category) : null,
-          })),
-        },
+        data: { account, lines: selected.map(payload) },
       },
       { onSuccess: onDone },
     )
@@ -66,9 +93,8 @@ function Review({
   return (
     <>
       <p className="muted">
-        {rows.length} lançamentos no extrato, {selected.length} selecionados. Possíveis
-        duplicatas têm o mesmo valor e data de algo que você já lançou. Pagamentos de fatura
-        de cartão devem ser feitos pela tela de faturas, e não importados como despesa.
+        {rows.length} lançamentos no extrato, {selected.length} selecionados. Confira as
+        sugestões: conciliar liga a linha a algo que já existe, sem criar outro lançamento.
       </p>
       <div className="table-wrap">
         <table>
@@ -77,6 +103,7 @@ function Review({
               <th aria-label="Importar" />
               <th>Data</th>
               <th>Descrição</th>
+              <th>O que fazer</th>
               <th>Categoria</th>
               <th>Situação</th>
               <th className="number">Valor</th>
@@ -98,9 +125,36 @@ function Review({
                 <td>{row.description}</td>
                 <td>
                   <select
-                    aria-label={`Categoria de ${row.description}`}
-                    value={row.category}
+                    aria-label={`O que fazer com ${row.description}`}
+                    value={row.action}
                     disabled={!row.selected}
+                    onChange={(e) => update(index, { action: e.target.value })}
+                  >
+                    {row.match && (
+                      <option value="match">
+                        Conciliar com “{row.match.description}” ({plainDate(row.match.date)})
+                      </option>
+                    )}
+                    {row.invoice && (
+                      <option value="invoice">
+                        Pagar fatura {row.invoice.card_name} {monthLabel(row.invoice.month)}
+                      </option>
+                    )}
+                    <option value="create">
+                      Criar {row.type === 'income' ? 'receita' : 'despesa'}
+                    </option>
+                    {others.map((a) => (
+                      <option key={a.id} value={`transfer:${a.id}`}>
+                        Transferência {row.type === 'income' ? 'de' : 'para'} {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <select
+                    aria-label={`Categoria de ${row.description}`}
+                    value={row.action === 'create' ? row.category : ''}
+                    disabled={!row.selected || row.action !== 'create'}
                     onChange={(e) => update(index, { category: e.target.value })}
                   >
                     <option value="">Sem categoria</option>
@@ -113,7 +167,7 @@ function Review({
                       ))}
                   </select>
                 </td>
-                <td>{STATUS[row.status]}</td>
+                <td>{statusLabel(row)}</td>
                 <td className={`number ${row.type}`}>
                   {row.type === 'income' ? '+' : '−'}
                   {money(row.amount)}
@@ -130,7 +184,7 @@ function Review({
         disabled={!selected.length || change.isPending}
         onClick={confirm}
       >
-        Importar {selected.length} {selected.length === 1 ? 'lançamento' : 'lançamentos'}
+        Confirmar {selected.length} {selected.length === 1 ? 'linha' : 'linhas'}
       </button>
     </>
   )
@@ -142,7 +196,7 @@ export function ImportPage() {
   const [account, setAccount] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<{ account: number; lines: StatementLine[] } | null>(null)
-  const [result, setResult] = useState<{ created: number; skipped: number } | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
 
   // Trocar conta ou arquivo descarta a prévia: ela vale só para o par lido.
   const reset = () => {
@@ -214,8 +268,9 @@ export function ImportPage() {
 
       {result && (
         <p role="status">
-          {result.created} {result.created === 1 ? 'lançamento importado' : 'lançamentos importados'}
-          {result.skipped > 0 && `, ${result.skipped} já existiam`}.{' '}
+          {result.created} {result.created === 1 ? 'lançamento criado' : 'lançamentos criados'}
+          {result.matched > 0 && `, ${result.matched} conciliados`}
+          {result.skipped > 0 && `, ${result.skipped} já importados`}.{' '}
           <Link to="/movimentacoes">Ver movimentações</Link>
         </p>
       )}

@@ -77,7 +77,18 @@ export interface StatementLine {
   amount: string
   type: 'income' | 'expense'
   description: string
-  status: 'new' | 'imported' | 'possible_duplicate'
+  status: 'new' | 'imported' | 'match'
+  suggested_action: 'create' | 'match' | 'transfer' | 'invoice'
+  /** Lançamento existente que corresponde à linha. */
+  match: {
+    id: number
+    description: string
+    date: string
+    status: 'paid' | 'pending'
+  } | null
+  invoice: { card: number; card_name: string; month: string } | null
+  suggested_category: number | null
+  suggested_account: number | null
 }
 
 export interface Category {
