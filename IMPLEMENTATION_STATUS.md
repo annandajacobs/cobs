@@ -31,7 +31,7 @@
 | Compras parceladas com distribuição de centavos | Concluído |
 | Telas, alerta de orçamentos no dashboard e testes | Concluído |
 
-As regras estão em [README.md](README.md#regras-financeiras).
+As regras estão em [docs/regras.md](docs/regras.md).
 
 ## Revisão — estornos e metas
 
