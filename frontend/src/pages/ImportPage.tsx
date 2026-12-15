@@ -1,9 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import axios from 'axios'
-import { parseApiError } from '../api/client'
-import { useAccounts, useCategories, useChange } from '../api/hooks'
+import { useMutation } from '@tanstack/react-query'
+import { Sparkles } from 'lucide-react'
+import { api, parseApiError } from '../api/client'
+import { useAccounts, useApiQuery, useCategories, useChange } from '../api/hooks'
 import type { StatementLine } from '../api/types'
+import { CategoryPicker } from '../components/CategoryPicker'
+import { categoryPayload, NEW, newNames, suggestionValue, type Suggestion } from '../lib/categories'
 import { Field, FormError, Loading, LoadError } from '../components/ui'
 import { money, monthLabel, plainDate } from '../lib/format'
 
@@ -16,7 +20,10 @@ function statusLabel({ status, match }: StatementLine) {
 
 interface Row extends StatementLine {
   selected: boolean
+  /** Id de uma categoria existente, `new:<nome>` ou vazio. */
   category: string
+  /** A categoria atual veio da IA e o usuário ainda não a trocou. */
+  byAi: boolean
   /** `create`, `match`, `invoice`, `transfer:<conta>`, `refund:<compra>` ou vazio. */
   action: string
 }
@@ -30,11 +37,14 @@ function initialAction(line: StatementLine) {
 // Possíveis duplicatas e linhas sem ação óbvia ficam a critério do usuário.
 const toRow = (line: StatementLine): Row => ({
   ...line,
-  selected:
-    (line.status === 'new' || line.status === 'match') && line.suggested_action !== null,
+  selected: (line.status === 'new' || line.status === 'match') && line.suggested_action !== null,
   category: line.suggested_category ? String(line.suggested_category) : '',
+  byAi: false,
   action: initialAction(line),
 })
+
+/** Linhas que serão criadas sem categoria: são as enviadas à IA. */
+const uncategorized = (row: Row) => row.selected && row.action === 'create' && !row.category
 
 /** O que a API precisa para cada ação. */
 function payload(row: Row) {
@@ -51,7 +61,7 @@ function payload(row: Row) {
   if (action === 'transfer') return { ...base, counterpart: Number(target) }
   if (action === 'refund') return { ...base, transaction: Number(target) }
   if (action === 'invoice') return { ...base, card: row.invoice!.card, month: row.invoice!.month }
-  return { ...base, category: row.category ? Number(row.category) : null }
+  return { ...base, ...categoryPayload(row.category) }
 }
 
 interface Result {
@@ -83,7 +93,49 @@ function Review({
   const accounts = useAccounts()
   const categories = useCategories()
   const change = useChange()
+  const assistant = useApiQuery<{ enabled: boolean }>('/assistant/')
   const [rows, setRows] = useState<Row[]>(() => initial.map(toRow))
+  const [aiNote, setAiNote] = useState('')
+  // Linhas já enviadas à IA: as que ficaram sem sugestão não são reenviadas.
+  const [tried, setTried] = useState<Set<string>>(() => new Set())
+  const suggest = useMutation({
+    mutationFn: async (targets: Row[]) =>
+      (
+        await api.post<{ suggestions: Suggestion[] }>('/assistant/categorize/', {
+          lines: targets.map(({ description, type, amount }) => ({ description, type, amount })),
+        })
+      ).data.suggestions,
+    onSuccess: (suggestions, targets) => {
+      setTried((current) => new Set([...current, ...targets.map((row) => row.external_id)]))
+      const chosen = new Map<string, string>()
+      targets.forEach((row, i) => {
+        const value = suggestions[i] ? suggestionValue(suggestions[i]) : ''
+        if (value) chosen.set(row.external_id, value)
+      })
+      // Só preenche o que continua sem categoria: escolhas feitas enquanto a
+      // IA respondia prevalecem.
+      setRows((current) =>
+        current.map((row) =>
+          chosen.has(row.external_id) && uncategorized(row)
+            ? { ...row, category: chosen.get(row.external_id)!, byAi: true }
+            : row,
+        ),
+      )
+      const created = new Set([...chosen.values()].filter((v) => v.startsWith(NEW))).size
+      setAiNote(
+        chosen.size === 0
+          ? 'A IA não encontrou categorias para essas linhas.'
+          : `A IA sugeriu categoria para ${chosen.size} de ${targets.length} ${
+              targets.length === 1 ? 'linha' : 'linhas'
+            }${
+              created
+                ? `, com ${created} ${created === 1 ? 'categoria nova' : 'categorias novas'}`
+                : ''
+            }. Confira antes de confirmar.`,
+      )
+    },
+  })
+  const pending = rows.filter((row) => uncategorized(row) && !tried.has(row.external_id))
   // Contas que podem ser a outra ponta de uma transferência.
   const others = (accounts.data ?? []).filter(
     (a) => a.id !== account && a.is_active && a.type !== 'credit_card',
@@ -111,9 +163,36 @@ function Review({
   return (
     <>
       <p className="muted">
-        {rows.length} lançamentos no extrato, {selected.length} selecionados. Confira as
-        sugestões: conciliar liga a linha a algo que já existe, sem criar outro lançamento.
+        {rows.length} lançamentos no extrato, {selected.length} selecionados. Confira as sugestões:
+        conciliar liga a linha a algo que já existe, sem criar outro lançamento.
       </p>
+      {assistant.data?.enabled && (pending.length > 0 || suggest.isPending) && (
+        <div className="card ai-bar">
+          <button
+            type="button"
+            disabled={suggest.isPending}
+            onClick={() => {
+              setAiNote('')
+              suggest.mutate(pending)
+            }}
+          >
+            <Sparkles size={16} aria-hidden="true" />
+            {suggest.isPending ? 'Sugerindo categorias…' : 'Sugerir categorias com IA'}
+          </button>
+          <p className="muted">
+            Envia ao Gemini, do Google, só a descrição, o tipo e o valor{' '}
+            {pending.length === 1 ? 'da linha' : `das ${pending.length} linhas`} sem categoria, e os
+            nomes das suas categorias. Categorias novas só são criadas quando você confirmar a
+            importação.
+          </p>
+        </div>
+      )}
+      <FormError message={suggest.error ? errorText(suggest.error) : ''} />
+      {aiNote && (
+        <p role="status" className="muted">
+          {aiNote}
+        </p>
+      )}
       <div className="table-wrap">
         <table>
           <thead>
@@ -181,21 +260,16 @@ function Review({
                   </select>
                 </td>
                 <td>
-                  <select
-                    aria-label={`Categoria de ${row.description}`}
+                  <CategoryPicker
+                    label={`Categoria de ${row.description}`}
+                    type={row.type}
                     value={row.action === 'create' ? row.category : ''}
+                    categories={categories.data ?? []}
+                    extraNames={newNames(rows, row.type)}
+                    byAi={row.byAi && row.action === 'create'}
                     disabled={!row.selected || row.action !== 'create'}
-                    onChange={(e) => update(index, { category: e.target.value })}
-                  >
-                    <option value="">Sem categoria</option>
-                    {(categories.data ?? [])
-                      .filter((c) => c.type === row.type && c.is_active)
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                  </select>
+                    onChange={(category) => update(index, { category, byAi: false })}
+                  />
                 </td>
                 <td>{statusLabel(row)}</td>
                 <td className={`number ${row.type}`}>
@@ -281,7 +355,9 @@ export function ImportPage() {
     <>
       <header className="page-header">
         <h1>Importar extrato</h1>
-        <Link to="/movimentacoes">Voltar às movimentações</Link>
+        <Link className="button" to="/movimentacoes">
+          Voltar às movimentações
+        </Link>
       </header>
 
       <form className="card" onSubmit={submit} noValidate>

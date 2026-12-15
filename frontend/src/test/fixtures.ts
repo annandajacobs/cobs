@@ -330,5 +330,6 @@ export function loggedInRoutes() {
     'GET /recurrences/': { data: recurrences },
     'GET /installments/': { data: page(purchases) },
     'POST /recurrences/generate/': { data: { created: 0, failed: [] } },
+    'GET /assistant/': { data: { enabled: false } },
   }
 }

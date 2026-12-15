@@ -266,3 +266,92 @@ describe('importação de extrato', () => {
     expect(sent.get('amount_column')).toBe('Quanto')
   })
 })
+
+describe('categorias sugeridas pela IA', () => {
+  const extra = [
+    { ...base, external_id: 'f', date: '2026-03-15', amount: '80.00', description: 'Petz' },
+    { ...base, external_id: 'g', date: '2026-03-16', amount: '23.50', description: 'Uber' },
+  ]
+  const aiRoutes = (categorize: Parameters<typeof mockApi>[0][string]) => ({
+    ...routes(),
+    'GET /assistant/': { data: { enabled: true } },
+    'POST /imports/preview/': { data: { lines: [...lines, ...extra] } },
+    'POST /assistant/categorize/': categorize,
+  })
+
+  it('não aparece com o assistente desligado', async () => {
+    mockApi({ ...routes(), 'POST /imports/preview/': { data: { lines: [...lines, ...extra] } } })
+    await readStatement()
+    expect(screen.queryByRole('button', { name: /Sugerir categorias/ })).not.toBeInTheDocument()
+  })
+
+  it('envia só as linhas sem categoria e as preenche, marcando as sugestões', async () => {
+    const api = mockApi(
+      aiRoutes({
+        data: {
+          suggestions: [
+            { category: null, new_category: 'Pets' },
+            { category: 20, new_category: null },
+          ],
+        },
+      }),
+    )
+    const { user } = await readStatement()
+    expect(screen.getByText(/só a descrição, o tipo e o valor das 2 linhas/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Sugerir categorias com IA' }))
+
+    expect(
+      await screen.findByText(
+        'A IA sugeriu categoria para 2 de 2 linhas, com 1 categoria nova. Confira antes de confirmar.',
+      ),
+    ).toBeInTheDocument()
+    expect(api.find('POST', '/assistant/categorize/')[0].data).toEqual({
+      lines: [
+        { description: 'Petz', type: 'expense', amount: '80.00' },
+        { description: 'Uber', type: 'expense', amount: '23.50' },
+      ],
+    })
+    expect(screen.getByLabelText('Categoria de Petz')).toHaveValue('new:Pets')
+    expect(screen.getByLabelText('Categoria de Uber')).toHaveValue('20')
+    expect(screen.getAllByTitle('Sugerida pela IA')).toHaveLength(2)
+    // A categoria nova pode ser escolhida em outras linhas.
+    expect(
+      within(screen.getByLabelText('Categoria de Mercado Central')).getByRole('option', {
+        name: 'Pets (nova)',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Sugerir categorias/ })).not.toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Categoria de Uber'), 'Sem categoria')
+    expect(screen.getAllByTitle('Sugerida pela IA')).toHaveLength(1)
+    // Linhas já enviadas não são oferecidas de novo.
+    expect(screen.queryByRole('button', { name: /Sugerir categorias/ })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Confirmar 6 linhas' }))
+    await vi.waitFor(() => expect(api.find('POST', '/imports/')).toHaveLength(1))
+    const sent = api.find('POST', '/imports/')[0].data as { lines: Record<string, unknown>[] }
+    expect(sent.lines.slice(-2)).toEqual([
+      expect.objectContaining({ external_id: 'f', category: null, new_category: 'Pets' }),
+      expect.objectContaining({ external_id: 'g', category: null }),
+    ])
+    expect(sent.lines.at(-1)).not.toHaveProperty('new_category')
+  })
+
+  it('mostra o erro da IA sem mexer nas categorias', async () => {
+    mockApi(
+      aiRoutes({
+        status: 503,
+        data: { detail: 'O assistente atingiu o limite de uso. Tente novamente mais tarde.' },
+      }),
+    )
+    const { user } = await readStatement()
+    await user.click(screen.getByRole('button', { name: 'Sugerir categorias com IA' }))
+
+    expect(await screen.findByText(/atingiu o limite de uso/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Categoria de Petz')).toHaveValue('')
+    expect(screen.queryByTitle('Sugerida pela IA')).not.toBeInTheDocument()
+    // Depois de uma falha, dá para tentar de novo.
+    expect(screen.getByRole('button', { name: 'Sugerir categorias com IA' })).toBeEnabled()
+  })
+})

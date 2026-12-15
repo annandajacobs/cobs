@@ -233,7 +233,7 @@ describe('situação e estornos', () => {
     })
     const { user } = renderApp('/movimentacoes')
 
-    await screen.findByRole('cell', { name: /Compras do mês/ })
+    await screen.findByRole('cell', { name: /^Compras do mês/ })
     expect(screen.getByText(/Estornado: R\$\s120,35/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Estornar' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Registrar estorno' }))
