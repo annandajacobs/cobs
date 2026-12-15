@@ -37,20 +37,20 @@ cp .env.example .env          # defina SECRET_KEY
 # Banco (na raiz do projeto)
 cd .. && docker compose up -d db
 
-# API em http://localhost:8000
+# API em http://localhost:8100
 cd backend
 python manage.py migrate
 python manage.py runserver
 ```
 
 ```bash
-# Frontend em http://localhost:5173 (outro terminal)
+# Frontend em http://localhost:5180 (outro terminal)
 cd frontend
 npm install
 npm run dev
 ```
 
-O Vite encaminha `/api` para `http://localhost:8000`. Use `API_URL` para outro endereço.
+O Vite encaminha `/api` para `http://localhost:8100`. Para usar outras portas, defina `BACKEND_PORT` e `FRONTEND_PORT` (nos dois terminais) e ajuste `CSRF_TRUSTED_ORIGINS` no `backend/.env`; `API_URL` aponta o Vite para outro endereço da API.
 
 ## Verificações
 
@@ -78,7 +78,7 @@ models.py             consistência e restrições no banco
 
 Toda gravação passa por `config/integrity.py`. Se duas requisições simultâneas violarem uma restrição de unicidade, ou se um registro referenciado for removido no meio da operação, o conflito vira uma resposta 400 com a mesma mensagem de uma requisição comum, em vez de erro 500. Violações inesperadas continuam sendo propagadas.
 
-Os saldos não são armazenados: são calculados a partir das movimentações, o que impede divergência entre saldo e histórico. Apenas movimentações realizadas entram no saldo atual; o previsto inclui as pendentes. Os indicadores usam o fuso de `TIME_ZONE`, e o saldo total considera somente contas ativas.
+Os saldos não são armazenados: são calculados a partir das movimentações, o que impede divergência entre saldo e histórico. Para corrigir o saldo de uma conta, informe o saldo atual (`current_balance` no `PATCH`): o servidor ajusta o saldo inicial para chegar a ele, sem criar movimentação, então relatórios e orçamentos não mudam. Cartões não têm esse ajuste. Apenas movimentações realizadas entram no saldo atual; o previsto inclui as pendentes. Os indicadores usam o fuso de `TIME_ZONE`, e o saldo total considera somente contas ativas.
 
 ## Regras financeiras
 
@@ -115,7 +115,7 @@ Cancelar vale só para o que ainda não aconteceu (pendente → cancelada) e pod
 
 **Parcelamentos** (`installments`). A compra guarda o valor total e identifica a origem, mas o total não é lançado. Cada parcela é uma despesa pendente com o próprio vencimento (todo mês no mesmo dia, ou no último dia em meses mais curtos), e só ela entra em saldos, relatórios e orçamentos. Os centavos que sobram da divisão vão para as primeiras parcelas, de modo que a soma é sempre igual ao total (R$ 100,00 em 3x = 33,34 + 33,33 + 33,33). O valor e o tipo de uma parcela não podem ser editados, e ela não pode ser excluída sozinha: cancele-a ou exclua a compra. A compra só pode ser excluída se nenhuma parcela tiver sido paga.
 
-**Cartão de crédito.** É uma conta (`credit_card`) com limite, dia de fechamento e dia de vencimento (1 a 28). Compras e estornos no cartão pertencem a uma **fatura**, identificada pelo mês em que fecha: compras até o dia do fechamento (inclusive) entram na fatura do mês; as seguintes, na do mês seguinte. O mês fica gravado em cada compra (`invoice_month`), então mudar o dia de fechamento só vale para compras novas. A fatura não é um registro: é a soma das despesas do cartão naquele mês, menos estornos, menos os pagamentos. Situações: aberta (ainda recebe compras), fechada, vencida (passou do vencimento com valor em aberto) e paga.
+**Cartão de crédito.** Na tela fica em **Cartões**, separado das contas; na API é uma conta (`credit_card`) com limite, dia de fechamento e dia de vencimento (1 a 28). Compras e estornos no cartão pertencem a uma **fatura**, identificada pelo mês em que fecha: compras até o dia do fechamento (inclusive) entram na fatura do mês; as seguintes, na do mês seguinte. O mês fica gravado em cada compra (`invoice_month`), então mudar o dia de fechamento só vale para compras novas. A fatura não é um registro: é a soma das despesas do cartão naquele mês, menos estornos, menos os pagamentos. Situações: aberta (ainda recebe compras), fechada, vencida (passou do vencimento com valor em aberto) e paga.
 
 - **Limite.** Todas as compras não pagas consomem o limite, inclusive parcelas futuras: uma compra de R$ 900,00 em 3x usa R$ 900,00 de uma vez, e o limite volta conforme as faturas são pagas. Estornos devolvem limite. Compra acima do limite disponível é recusada (também ao aumentar o valor de uma compra, ou ao mover uma despesa para o cartão). Reduzir o limite do cartão nunca trava edições que não aumentam o uso. Recorrências no cartão não são bloqueadas por falta de limite.
 - **Pagamento.** Pagar a fatura é uma **transferência** de uma conta para o cartão (`POST /api/accounts/<id>/invoices/<AAAA-MM>/pay/`), nunca uma despesa: a compra já foi contada no mês em que aconteceu, então nada é contado duas vezes em relatórios ou orçamentos. O pagamento quita o valor restante inteiro (pagamento parcial não é suportado) e dá por realizadas as compras ainda pendentes da fatura, como as parcelas. Excluir o pagamento reabre a fatura. A operação bloqueia o cartão: dois pagamentos simultâneos pagam uma vez só.
@@ -134,6 +134,7 @@ Cancelar vale só para o que ainda não aconteceu (pendente → cancelada) e pod
   - *Pagar fatura:* uma saída igual ao valor em aberto de uma fatura (de 10 dias antes do fechamento a 30 dias depois do vencimento) paga essa fatura.
   - *Transferência:* é lançada uma vez só. No extrato da outra conta, a linha é reconhecida e conciliada com ela.
 - **Categorias sugeridas.** A usada por último em uma movimentação do mesmo tipo com a mesma descrição, ignorando maiúsculas, acentos, números e pontuação. Vale o mesmo para sugerir uma transferência já importada antes. São regras simples, sem IA.
+- **Categorias pela IA.** Com o assistente ligado, o botão **Sugerir categorias com IA** preenche as linhas que ficaram sem categoria. O modelo escolhe uma categoria existente do mesmo tipo ou propõe um nome novo (até 10 por pedido); a resposta é conferida com as categorias do usuário, e nomes inválidos, inativos ou inventados são descartados. Sugestões aparecem marcadas com "IA" e podem ser trocadas. Uma categoria nova só é criada ao confirmar a importação, dentro da mesma operação: se ela falhar, nada fica gravado. Para o que já foi gravado sem categoria, **Movimentações › Categorizar com IA** faz o mesmo com as 200 movimentações mais recentes sem categoria (sem transferências, estornos, parcelas e canceladas): mostra as sugestões e só grava as que o usuário aplicar. Uma movimentação que ganhou categoria nesse meio-tempo não é sobrescrita.
 - **Limites.** O valor precisa ser exatamente igual (uma recorrência de valor variável não é reconhecida); pagamento parcial de fatura não é conciliado; uma linha de parcela sem compra parcelada cadastrada entra como despesa comum.
 
 ## API
@@ -152,6 +153,8 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/categories/` e `<id>/` | GET, POST, PATCH, DELETE | Categorias |
 | `/api/transactions/` e `<id>/` | GET, POST, PATCH, DELETE | Movimentações |
 | `/api/transactions/<id>/refund/` | POST | Estorno total ou parcial de uma despesa |
+| `/api/transactions/bulk-delete/` | POST | Exclui várias movimentações (`ids`, até 100); devolve as que não puderam sair, com o motivo |
+| `/api/transactions/bulk-categorize/` | POST | Dá categoria (existente ou nova) a até 200 movimentações sem categoria; devolve as recusadas, com o motivo |
 | `/api/dashboard/summary/` | GET `?month=AAAA-MM` | Totais do mês e saldos |
 | `/api/dashboard/by-category/` | GET `?month=&type=` | Totais por categoria |
 | `/api/dashboard/monthly/` | GET `?months=&until=` | Evolução mensal |
@@ -168,6 +171,8 @@ O schema OpenAPI fica em `/api/schema/` (requer login). A autenticação usa ses
 | `/api/imports/` | POST | Executa a ação de cada linha escolhida |
 | `/api/assistant/` | GET | Informa se o assistente está ligado |
 | `/api/assistant/chat/` | POST | Responde à última pergunta da conversa |
+| `/api/assistant/categorize/` | POST | Sugere categorias para linhas de extrato, sem gravar |
+| `/api/assistant/categorize-transactions/` | POST | Sugere categorias para as movimentações sem categoria, sem gravar |
 
 A listagem de movimentações é paginada (`page`, `page_size`) e aceita `date_from`, `date_to`, `type`, `status`, `account`, `category`, `recurrence`, `installment_purchase`, `search` e `ordering`.
 
@@ -180,7 +185,7 @@ Vem desligado. Para ligar:
 1. Crie uma chave no [Google AI Studio](https://aistudio.google.com/apikey).
 2. Defina `GEMINI_API_KEY` e `ASSISTANT_ENABLED=True` em `backend/.env` e reinicie a API.
 
-**Privacidade.** Perguntas, respostas anteriores da conversa e os dados consultados (nomes de contas e categorias, descrições, valores e datas) são enviados ao Google. Nome e e-mail do cadastro não são. A tela pede o aceite antes do primeiro uso, e a conversa não é salva no COBS. No nível gratuito da API do Gemini, o Google pode usar o conteúdo enviado para melhorar seus produtos, inclusive com revisão humana; para dados financeiros reais, use um projeto com faturamento ativo e confira os termos atuais.
+**Privacidade.** Perguntas, respostas anteriores da conversa e os dados consultados (nomes de contas e categorias, descrições, valores e datas) são enviados ao Google. Na sugestão de categorias (importação e movimentações) vão só a descrição, o tipo e o valor das linhas ou movimentações sem categoria (descrições iguais, uma vez) e os nomes das categorias ativas, sem datas nem nomes de contas. Nome e e-mail do cadastro não são. A tela pede o aceite antes do primeiro uso, e a conversa não é salva no COBS. No nível gratuito da API do Gemini, o Google pode usar o conteúdo enviado para melhorar seus produtos, inclusive com revisão humana; para dados financeiros reais, use um projeto com faturamento ativo e confira os termos atuais.
 
 **Como funciona** (`assistant`).
 - O modelo não acessa o banco: ele pede uma das ferramentas de [tools.py](backend/assistant/tools.py) (resumo, categorias, evolução, contas, movimentações, orçamentos, metas, faturas, compromissos), que usam os `selectors`.
@@ -188,7 +193,7 @@ Vem desligado. Para ligar:
 - Somas são feitas no banco, não pelo modelo.
 - O laço de chamadas é escrito à mão (a chamada automática de funções do SDK fica desligada), para que a etapa com ações possa pedir confirmação antes de gravar.
 - Modelo padrão `gemini-3.5-flash-lite` (`ASSISTANT_MODEL`). `ASSISTANT_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`) ajusta o raciocínio; vazio usa o padrão do modelo.
-- Limite de 10 perguntas por minuto por usuário (`ASSISTANT_THROTTLE_RATE`).
+- Limite de 10 pedidos por minuto por usuário (`ASSISTANT_THROTTLE_RATE`), somando perguntas e sugestões de categorias.
 
 **Avaliação.** `python manage.py eval_assistant --confirm` faz as perguntas de [evaluation.py](backend/assistant/evaluation.py) sobre um cenário fictício, que não fica no banco, e confere os valores nas respostas. Cada execução consome a cota da chave (e é cobrada fora do nível gratuito). Use `--only 1 2` para poucas perguntas e `--model` ou `--thinking` para comparar. Os testes automatizados usam um cliente falso e não chamam a API.
 

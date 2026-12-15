@@ -59,6 +59,8 @@ As regras estão em [README.md](README.md#regras-financeiras).
 | OFX em contas, com prévia e sem duplicar | Concluído |
 | Conciliação com pendentes, faturas e transferências; categorias sugeridas | Concluído |
 | OFX de cartão e CSV (contas e cartões) | Concluído |
+| Categorias sugeridas pela IA, com criação de categorias novas ao confirmar | Concluído |
+| Categorizar com IA movimentações já gravadas sem categoria | Concluído |
 
 ## Assistente de IA
 
@@ -67,6 +69,7 @@ As regras estão em [README.md](README.md#regras-financeiras).
 | Ferramentas de leitura, laço com a API do Gemini e tela de conversa | Concluído |
 | Perguntas de avaliação e comando `eval_assistant` | Concluído |
 | Avaliação na API real (`gemini-3.5-flash-lite`, 14/12/2026) | 22/22 aprovadas |
+| Sugestão de categorias na importação, testada na API real | Pendente |
 | Ações com confirmação e registro de auditoria | Não iniciado |
 
 ## Verificação
