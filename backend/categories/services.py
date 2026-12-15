@@ -31,3 +31,35 @@ def delete_category(*, category):
     if category.transactions.exists():
         raise ValidationError(IN_USE)
     integrity.delete(category, in_use_message=IN_USE)
+
+
+# Cores das categorias criadas automaticamente, em ordem.
+NEW_CATEGORY_COLORS = [
+    "#2563eb",
+    "#16a34a",
+    "#db2777",
+    "#ea580c",
+    "#7c3aed",
+    "#0891b2",
+    "#ca8a04",
+    "#dc2626",
+]
+
+
+def category_named(*, user, name, type):
+    """A categoria do usuário com esse nome e tipo, criada se ainda não existe.
+
+    O nome não se repete por tipo (ignorando maiúsculas), então pedidos
+    seguidos com o mesmo nome reaproveitam a mesma categoria. Uma categoria
+    inativa é devolvida como está: quem a usa recusa com a mensagem de sempre.
+    """
+    existing = Category.objects.filter(user=user, type=type, name__iexact=name).first()
+    if existing is not None:
+        return existing
+    count = Category.objects.filter(user=user).count()
+    return create_category(
+        user=user,
+        name=name,
+        type=type,
+        color=NEW_CATEGORY_COLORS[count % len(NEW_CATEGORY_COLORS)],
+    )

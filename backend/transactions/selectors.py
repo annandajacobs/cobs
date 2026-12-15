@@ -34,3 +34,22 @@ def transactions_for(user):
             )
         )
     )
+
+
+def uncategorized(user):
+    """Despesas e receitas sem categoria que podem recebê-la, das mais recentes.
+
+    Ficam de fora transferências e estornos (não têm categoria própria),
+    parcelas (a categoria é a da compra parcelada) e canceladas.
+    """
+    return (
+        Transaction.objects.filter(
+            user=user,
+            category__isnull=True,
+            type__in=[Transaction.Type.EXPENSE, Transaction.Type.INCOME],
+            installment_purchase__isnull=True,
+        )
+        .exclude(status=Transaction.Status.CANCELLED)
+        .select_related("account")
+        .order_by("-transaction_date", "-pk")
+    )

@@ -90,3 +90,60 @@ class RefundSerializer(serializers.Serializer):
     )
     account = OwnedRelatedField(Account, required=False, allow_null=True)
     description = serializers.CharField(max_length=200, required=False, default="")
+
+
+class BulkDeleteSerializer(serializers.Serializer):
+    ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+        max_length=services.MAX_BULK_DELETE,
+    )
+
+
+class BulkDeleteFailureSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    description = serializers.CharField()
+    reason = serializers.CharField()
+
+
+class BulkDeleteResultSerializer(serializers.Serializer):
+    deleted = serializers.IntegerField()
+    failed = BulkDeleteFailureSerializer(many=True)
+    not_found = serializers.IntegerField()
+
+
+class CategorizeItemSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+    category = OwnedRelatedField(Category, required=False, allow_null=True)
+    new_category = serializers.CharField(
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        max_length=Category._meta.get_field("name").max_length,
+    )
+
+    def validate(self, data):
+        if bool(data.get("category")) == bool(data.get("new_category")):
+            raise serializers.ValidationError(
+                "Informe uma categoria existente ou o nome de uma nova."
+            )
+        return data
+
+
+class BulkCategorizeSerializer(serializers.Serializer):
+    items = CategorizeItemSerializer(
+        many=True, allow_empty=False, max_length=services.MAX_BULK_CATEGORIZE
+    )
+
+    def validate_items(self, items):
+        if len({item["id"] for item in items}) != len(items):
+            raise serializers.ValidationError(
+                "Cada movimentação deve aparecer uma vez."
+            )
+        return items
+
+
+class BulkCategorizeResultSerializer(serializers.Serializer):
+    updated = serializers.IntegerField()
+    failed = BulkDeleteFailureSerializer(many=True)
+    not_found = serializers.IntegerField()

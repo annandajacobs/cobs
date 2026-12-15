@@ -5,7 +5,14 @@ from rest_framework.response import Response
 from . import selectors, services
 from .filters import TransactionFilter
 from .models import Transaction
-from .serializers import RefundSerializer, TransactionSerializer
+from .serializers import (
+    BulkCategorizeResultSerializer,
+    BulkCategorizeSerializer,
+    BulkDeleteResultSerializer,
+    BulkDeleteSerializer,
+    RefundSerializer,
+    TransactionSerializer,
+)
 
 
 class TransactionQuerysetMixin:
@@ -44,3 +51,35 @@ class TransactionRefundView(TransactionQuerysetMixin, generics.GenericAPIView):
         return Response(
             self.get_serializer(refund).data, status=status.HTTP_201_CREATED
         )
+
+
+class TransactionBulkDeleteView(generics.GenericAPIView):
+    """Exclui várias movimentações; as que não puderem sair vêm com o motivo."""
+
+    serializer_class = BulkDeleteSerializer
+
+    @extend_schema(request=BulkDeleteSerializer, responses=BulkDeleteResultSerializer)
+    def post(self, request):
+        data = BulkDeleteSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        result = services.delete_transactions(
+            user=request.user, ids=data.validated_data["ids"]
+        )
+        return Response(BulkDeleteResultSerializer(result).data)
+
+
+class TransactionBulkCategorizeView(generics.GenericAPIView):
+    """Dá categoria a várias movimentações sem categoria."""
+
+    serializer_class = BulkCategorizeSerializer
+
+    @extend_schema(
+        request=BulkCategorizeSerializer, responses=BulkCategorizeResultSerializer
+    )
+    def post(self, request):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        result = services.categorize_transactions(
+            user=request.user, items=data.validated_data["items"]
+        )
+        return Response(BulkCategorizeResultSerializer(result).data)

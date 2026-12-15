@@ -20,6 +20,7 @@ from django.utils import timezone
 
 from accounts.models import Account
 from accounts.selectors import accounts_for
+from categories import services as categories
 from config import integrity, schedule
 
 from .models import Transaction
@@ -289,3 +290,94 @@ def delete_transaction(*, transaction):
     if transaction.refunds.exists():
         raise ValidationError(HAS_REFUNDS)
     integrity.delete(transaction, in_use_message=HAS_REFUNDS)
+
+
+MAX_BULK_DELETE = 100
+
+
+def delete_transactions(*, user, ids):
+    """Exclui várias movimentações do usuário, cada uma com as regras de sempre.
+
+    Estornos saem antes, para que uma despesa estornada selecionada junto com
+    os estornos também possa sair. Uma movimentação recusada não impede as
+    demais: ela fica, e o motivo é devolvido. Ids alheios ou inexistentes são
+    contados em `not_found`, sem revelar se existem.
+    """
+    items = list(Transaction.objects.filter(user=user, pk__in=ids))
+    items.sort(key=lambda t: (t.type != Transaction.Type.REFUND, t.pk))
+    deleted, failed = 0, []
+    for item in items:
+        try:
+            with db.atomic():
+                delete_transaction(transaction=item)
+        except ValidationError as error:
+            failed.append(
+                {
+                    "id": item.pk,
+                    "description": item.description,
+                    "reason": " ".join(error.messages),
+                }
+            )
+        else:
+            deleted += 1
+    return {
+        "deleted": deleted,
+        "failed": failed,
+        "not_found": len(set(ids)) - len(items),
+    }
+
+
+MAX_BULK_CATEGORIZE = 200
+ALREADY_CATEGORIZED = "Esta movimentação já tem categoria."
+NOT_CATEGORIZABLE = (
+    "Só despesas e receitas avulsas recebem categoria por aqui: transferências, "
+    "estornos e parcelas seguem suas próprias regras."
+)
+
+
+def categorize_transactions(*, user, items):
+    """Dá categoria a movimentações que estão sem nenhuma.
+
+    Cada item tem `id` e `category` (existente) ou `new_category` (nome, criada
+    se ainda não existe). Movimentações que já ganharam categoria não são
+    alteradas, para que uma sugestão antiga não sobrescreva uma escolha do
+    usuário. Como na exclusão em lote, um item recusado não impede os demais.
+    """
+    ids = {item["id"] for item in items}
+    updated, failed = 0, []
+    with db.atomic():
+        found = {
+            t.pk: t
+            for t in Transaction.objects.select_for_update().filter(
+                user=user, pk__in=ids
+            )
+        }
+        for item in items:
+            transaction = found.get(item["id"])
+            if transaction is None:
+                continue
+            try:
+                with db.atomic():
+                    if transaction.category_id:
+                        raise ValidationError(ALREADY_CATEGORIZED)
+                    if (
+                        transaction.type not in (Type.EXPENSE, Type.INCOME)
+                        or transaction.installment_purchase_id
+                    ):
+                        raise ValidationError(NOT_CATEGORIZABLE)
+                    category = item.get("category") or categories.category_named(
+                        user=user, name=item["new_category"], type=transaction.type
+                    )
+                    update_transaction(transaction=transaction, category=category)
+            except ValidationError as error:
+                transaction.refresh_from_db()
+                failed.append(
+                    {
+                        "id": transaction.pk,
+                        "description": transaction.description,
+                        "reason": " ".join(error.messages),
+                    }
+                )
+            else:
+                updated += 1
+    return {"updated": updated, "failed": failed, "not_found": len(ids) - len(found)}

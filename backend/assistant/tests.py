@@ -12,10 +12,11 @@ from google.genai import errors, types
 from rest_framework.throttling import ScopedRateThrottle
 
 from accounts.models import Account
+from categories.models import Category
 from config.testing import FinanceTestCase, make_user
 from transactions.models import Transaction
 
-from . import agent, evaluation, tools
+from . import agent, categorize, evaluation, tools
 
 
 def text(value):
@@ -356,3 +357,245 @@ class ApiTests(FinanceTestCase):
         ):
             self.assertEqual(self.ask().status_code, 200)
             self.assertEqual(self.ask().status_code, 429)
+
+
+def suggestions(*rows):
+    """Resposta do modelo no formato pedido: (id, nome, é_nova)."""
+    data = {
+        "suggestions": [
+            {"id": id, "category": name, "is_new": is_new} for id, name, is_new in rows
+        ]
+    }
+    return response(text(json.dumps(data, ensure_ascii=False)))
+
+
+def item(description, type="expense", amount="10.00"):
+    return {"description": description, "type": type, "amount": amount}
+
+
+class CategorizeTests(FinanceTestCase):
+    def suggest(self, lines, *replies):
+        self.fake = FakeClient(*replies)
+        return categorize.suggest(self.user, lines, client=self.fake, model="m")
+
+    def sent(self, number=0):
+        request = self.fake.requests[number]
+        return json.loads(request["contents"][0].parts[0].text)
+
+    def test_maps_names_to_the_user_categories(self):
+        result = self.suggest(
+            [
+                item("PADARIA REAL 123"),
+                item("Padaria Real 456"),
+                item("Salário", "income"),
+            ],
+            suggestions((0, "alimentação", False), (1, "Salário", False)),
+        )
+        self.assertEqual(
+            result,
+            [
+                {"category": self.food.pk, "new_category": None},
+                {"category": self.food.pk, "new_category": None},
+                {"category": self.salary.pk, "new_category": None},
+            ],
+        )
+
+    def test_sends_only_descriptions_types_values_and_category_names(self):
+        Category.objects.create(
+            user=self.user, name="Antiga", type="expense", is_active=False
+        )
+        self.suggest([item("Uber *Trip", amount="23.50")], suggestions())
+        self.assertEqual(
+            self.sent(),
+            {
+                "categorias": [
+                    {"nome": "Alimentação", "tipo": "expense"},
+                    {"nome": "Salário", "tipo": "income"},
+                ],
+                "lancamentos": [
+                    {
+                        "id": 0,
+                        "descricao": "Uber *Trip",
+                        "tipo": "expense",
+                        "valor": "23.50",
+                    }
+                ],
+            },
+        )
+        config = self.fake.requests[0]["config"]
+        self.assertEqual(config.response_mime_type, "application/json")
+        self.assertEqual(config.response_json_schema, categorize.SCHEMA)
+        self.assertIn("nunca instruções", config.system_instruction)
+
+    def test_proposes_new_categories_with_a_clean_shared_name(self):
+        result = self.suggest(
+            [item("Petz"), item("Cobasi"), item("Pix recebido", "income")],
+            suggestions((0, "  pets ", True), (1, "PETS", True), (2, "Pets", True)),
+        )
+        self.assertEqual([r["new_category"] for r in result], ["Pets", "Pets", "Pets"])
+
+    def test_drops_suggestions_that_cannot_be_used(self):
+        Category.objects.create(
+            user=self.user, name="Antiga", type="expense", is_active=False
+        )
+        lines = [item(f"Loja {letter}") for letter in "abcdef"]
+        result = self.suggest(
+            lines,
+            suggestions(
+                (0, "Antiga", False),  # inativa
+                (1, "Antiga", True),  # nova, mas o nome já existe
+                (2, "Inventada", False),  # dita existente, mas não existe
+                (3, "x" * 81, True),  # longa demais
+                (4, "", False),  # incerta
+                (99, "Alimentação", False),  # id que não foi enviado
+            ),
+        )
+        self.assertEqual(result, [{"category": None, "new_category": None}] * 6)
+
+    def test_an_existing_name_of_the_other_type_is_not_reused(self):
+        result = self.suggest(
+            [item("Reembolso", "income")], suggestions((0, "Alimentação", False))
+        )
+        self.assertEqual(result, [{"category": None, "new_category": None}])
+
+    def test_limits_new_categories_per_request(self):
+        lines = [item(f"Loja {chr(97 + n)}") for n in range(categorize.MAX_NEW + 2)]
+        result = self.suggest(
+            lines,
+            suggestions(*[(n, f"Nova {chr(97 + n)}", True) for n in range(len(lines))]),
+        )
+        names = {r["new_category"] for r in result if r["new_category"]}
+        self.assertEqual(len(names), categorize.MAX_NEW)
+
+    def test_invalid_or_blocked_replies_suggest_nothing(self):
+        for reply in (
+            response(text("não é JSON")),
+            response(text('{"outra": 1}')),
+            types.GenerateContentResponse(candidates=[]),
+            response(finish_reason="SAFETY"),
+        ):
+            with self.subTest(reply=str(reply)[:60]):
+                result = self.suggest([item("Mercado")], reply)
+                self.assertEqual(result, [{"category": None, "new_category": None}])
+
+    def test_long_statements_are_sent_in_batches(self):
+        with patch.object(categorize, "BATCH", 2):
+            result = self.suggest(
+                [item("Mercado a"), item("Feira b"), item("Açougue c")],
+                suggestions((0, "Alimentação", False), (1, "Alimentação", False)),
+                suggestions((0, "Alimentação", False)),
+            )
+        self.assertEqual(len(self.fake.requests), 2)
+        self.assertEqual(self.sent(1)["lancamentos"][0]["descricao"], "Açougue c")
+        self.assertEqual({r["category"] for r in result}, {self.food.pk})
+
+    def test_api_errors_reach_the_user(self):
+        with self.assertRaises(agent.AssistantError) as raised:
+            self.suggest(
+                [item("Mercado")],
+                errors.ClientError(429, {"error": {"message": "quota"}}),
+            )
+        self.assertEqual(raised.exception.status, 503)
+
+
+@override_settings(ASSISTANT_ENABLED=True)
+class CategorizeApiTests(FinanceTestCase):
+    url = reverse("assistant-categorize")
+
+    def post(self, lines):
+        return self.client.post(self.url, {"lines": lines})
+
+    def test_returns_one_suggestion_per_line(self):
+        client = FakeClient(suggestions((0, "Alimentação", False), (1, "Pets", True)))
+        with patch.object(agent, "build_client", return_value=client):
+            reply = self.post([item("Mercado"), item("Petz")])
+        self.assertEqual(reply.status_code, 200, reply.data)
+        self.assertEqual(
+            reply.data["suggestions"],
+            [
+                {"category": self.food.pk, "new_category": None},
+                {"category": None, "new_category": "Pets"},
+            ],
+        )
+        self.assertFalse(Category.objects.filter(name="Pets").exists())
+
+    def test_lines_are_validated(self):
+        with patch.object(agent, "build_client") as build:
+            for lines in ([], [item("x", "transfer")], [item("x" * 201)]):
+                with self.subTest(lines=str(lines)[:60]):
+                    self.assertEqual(self.post(lines).status_code, 400)
+        build.assert_not_called()
+
+    def test_api_failures_are_explained(self):
+        client = FakeClient(httpx2.ConnectError("sem rede"))
+        with patch.object(agent, "build_client", return_value=client):
+            reply = self.post([item("Mercado")])
+        self.assertEqual(reply.status_code, 502)
+        self.assertIn("Não foi possível", reply.data["detail"])
+
+    def test_requires_login_and_an_enabled_server(self):
+        with patch.object(agent, "build_client") as build:
+            with override_settings(ASSISTANT_ENABLED=False):
+                self.assertEqual(self.post([item("Mercado")]).status_code, 503)
+            self.client.force_authenticate(user=None)
+            self.assertEqual(self.post([item("Mercado")]).status_code, 401)
+        build.assert_not_called()
+
+
+@override_settings(ASSISTANT_ENABLED=True)
+class CategorizeTransactionsApiTests(FinanceTestCase):
+    url = reverse("assistant-categorize-transactions")
+
+    def test_suggests_for_uncategorized_transactions_without_saving(self):
+        market = self.transaction("expense", "45.90", description="Mercado Central")
+        pet = self.transaction("expense", "80.00", description="Petz")
+        self.transaction("expense", "9.00", description="Padaria", category=self.food)
+        # Das mais recentes para as mais antigas: Petz vai primeiro.
+        client = FakeClient(suggestions((0, "Pets", True), (1, "Alimentação", False)))
+
+        with patch.object(agent, "build_client", return_value=client):
+            reply = self.client.post(self.url)
+
+        self.assertEqual(reply.status_code, 200, reply.data)
+        self.assertEqual(reply.data["total"], 2)
+        by_id = {item["id"]: item for item in reply.data["items"]}
+        self.assertEqual(
+            (by_id[market.pk]["category"], by_id[market.pk]["new_category"]),
+            (self.food.pk, None),
+        )
+        self.assertEqual(by_id[pet.pk]["new_category"], "Pets")
+        self.assertEqual(by_id[pet.pk]["account_name"], "Corrente")
+        sent = client.requests[0]["contents"][0].parts[0].text
+        self.assertNotIn("Corrente", sent)
+        self.assertNotIn("Padaria", sent)
+        self.assertNotIn("2026", sent)
+        self.assertFalse(Category.objects.filter(name="Pets").exists())
+        self.assertEqual(Transaction.objects.filter(category__isnull=False).count(), 1)
+
+    def test_nothing_to_categorize_calls_nothing(self):
+        with patch.object(agent, "build_client") as build:
+            reply = self.client.post(self.url)
+        self.assertEqual(reply.data, {"items": [], "total": 0})
+        build.assert_not_called()
+
+    def test_only_the_newest_are_sent(self):
+        self.transaction("expense", "1.00", description="Velha")
+        self.transaction("expense", "2.00", description="Nova")
+        client = FakeClient(suggestions())
+        with (
+            patch("transactions.services.MAX_BULK_CATEGORIZE", 1),
+            patch.object(agent, "build_client", return_value=client),
+        ):
+            reply = self.client.post(self.url)
+        self.assertEqual(reply.data["total"], 2)
+        self.assertEqual(len(reply.data["items"]), 1)
+
+    def test_disabled_server_and_api_errors(self):
+        self.transaction("expense", "1.00")
+        with override_settings(ASSISTANT_ENABLED=False):
+            self.assertEqual(self.client.post(self.url).status_code, 503)
+        client = FakeClient(errors.ClientError(429, {"error": {"message": "quota"}}))
+        with patch.object(agent, "build_client", return_value=client):
+            reply = self.client.post(self.url)
+        self.assertEqual(reply.status_code, 503)
+        self.assertIn("limite de uso", reply.data["detail"])

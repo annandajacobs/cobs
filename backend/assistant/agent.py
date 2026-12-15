@@ -105,7 +105,8 @@ def _config(thinking_level):
     return config
 
 
-def _request(client, contents, model, config):
+def generate(client, contents, model, config):
+    """Chama o modelo, convertendo falhas da API em mensagens para o usuário."""
     try:
         return client.models.generate_content(
             model=model, contents=contents, config=config
@@ -163,7 +164,7 @@ def answer(user, history, *, client=None, model=None, thinking_level=None):
     reply = Answer(text="")
 
     for _ in range(MAX_STEPS):
-        response = _request(client, contents, model, config)
+        response = generate(client, contents, model, config)
         usage = response.usage_metadata
         if usage:
             reply.input_tokens += usage.prompt_token_count or 0

@@ -4,7 +4,8 @@ A prévia lê o arquivo, sugere o que fazer com cada linha e não grava nada. A
 confirmação recebe as decisões do usuário e as executa por meio dos mesmos
 services da digitação manual:
 
-- `create`: nova despesa ou receita;
+- `create`: nova despesa ou receita, numa categoria existente ou numa nova,
+  criada junto com a importação (por exemplo, sugerida pelo assistente);
 - `match`: liga a linha a um lançamento existente (um pendente passa a
   realizado na data do extrato), sem criar outro;
 - `transfer`: transferência entre contas próprias, lançada uma vez só;
@@ -25,6 +26,7 @@ from django.utils import timezone
 
 from accounts import invoices
 from accounts.models import Account
+from categories import services as categories
 from config import schedule
 from transactions import services as transactions
 from transactions.models import Transaction
@@ -234,13 +236,20 @@ def _side(line):
     return incoming, "destination_external_id" if incoming else "external_id"
 
 
+def _category(user, line):
+    name = line.get("new_category")
+    if not name:
+        return line.get("category")
+    return categories.category_named(user=user, name=name, type=line["type"])
+
+
 def _create(user, account, line, invoice_month):
     if account.is_card and line["type"] == Type.INCOME:
         raise ValidationError(CARD_CREDIT)
     transactions.create_transaction(
         user=user,
         account=account,
-        category=line.get("category"),
+        category=_category(user, line),
         type=line["type"],
         description=line["description"],
         amount=line["amount"],

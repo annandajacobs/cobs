@@ -256,6 +256,56 @@ class ImportTests(ImportTestCase):
         self.assertFalse(Transaction.objects.exists())
 
 
+class NewCategoryImportTests(ImportTestCase):
+    content = statement(
+        line("-45.90", memo="Petz"),
+        line("-20.00", fitid="A2", memo="Cobasi"),
+    )
+
+    def test_creates_the_new_category_once_with_the_import(self):
+        lines = self.lines_of(self.content)
+        for item in lines:
+            item["new_category"] = "Pets"
+        response = self.confirm(lines)
+        self.assertEqual(response.status_code, 201, response.data)
+        pets = Category.objects.get(user=self.user, name="Pets")
+        self.assertEqual(pets.type, "expense")
+        self.assertRegex(pets.color, r"^#[0-9a-f]{6}$")
+        self.assertEqual(
+            list(Transaction.objects.values_list("category", flat=True)),
+            [pets.pk, pets.pk],
+        )
+
+    def test_an_existing_name_is_reused(self):
+        lines = self.lines_of(self.content)
+        lines[0]["new_category"] = "alimentação"
+        self.assertEqual(self.confirm(lines).status_code, 201)
+        self.assertEqual(
+            Transaction.objects.get(description="Petz").category, self.food
+        )
+        self.assertEqual(Category.objects.filter(user=self.user).count(), 2)
+
+    def test_a_failed_import_creates_no_category(self):
+        lines = self.lines_of(self.content)
+        lines[0]["new_category"] = "Pets"
+        lines[1]["category"] = self.salary.pk  # receita numa despesa
+        self.assertEqual(self.confirm(lines).status_code, 400)
+        self.assertFalse(Category.objects.filter(name="Pets").exists())
+
+    def test_inactive_or_doubled_choices_are_rejected(self):
+        Category.objects.create(
+            user=self.user, name="Pets", type="expense", is_active=False
+        )
+        lines = self.lines_of(self.content)[:1]
+        lines[0]["new_category"] = "Pets"
+        response = self.confirm(lines)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("inativa", str(response.data))
+        lines[0].update(new_category="Outra", category=self.food.pk)
+        self.assertEqual(self.confirm(lines).status_code, 400)
+        self.assertFalse(Transaction.objects.exists())
+
+
 class MatchingTests(ImportTestCase):
     def apply(self, content, account=None, **changes):
         """Confirma as sugestões da prévia, como a tela faz."""

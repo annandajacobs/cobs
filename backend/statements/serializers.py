@@ -80,10 +80,24 @@ class ImportLineSerializer(LineSerializer):
 
     action = serializers.ChoiceField(choices=services.ACTIONS, default=services.CREATE)
     category = OwnedRelatedField(Category, required=False, allow_null=True)
+    # Nome de uma categoria a criar com a importação, no lugar de `category`.
+    new_category = serializers.CharField(
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        max_length=Category._meta.get_field("name").max_length,
+    )
     transaction = OwnedRelatedField(Transaction, required=False, allow_null=True)
     counterpart = OwnedRelatedField(Account, required=False, allow_null=True)
     card = OwnedRelatedField(Account, required=False, allow_null=True)
     month = MonthField(required=False, allow_null=True)
+
+    def validate(self, data):
+        if data.get("new_category") and data.get("category"):
+            raise serializers.ValidationError(
+                "Escolha uma categoria existente ou uma nova, não as duas."
+            )
+        return data
 
 
 class ImportRequestSerializer(serializers.Serializer):
