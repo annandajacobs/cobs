@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
 
 // jsdom não implementa <dialog> modal nem ResizeObserver (usado pelos gráficos).
@@ -15,6 +15,11 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 }
+
+// O primeiro teste de cada arquivo carrega o app inteiro; com vários arquivos em
+// paralelo isso pode passar de 1 s (o padrão). A espera termina assim que o
+// elemento aparece, então o limite maior não deixa os testes mais lentos.
+configure({ asyncUtilTimeout: 3000 })
 
 beforeEach(() => {
   // Só o relógio é falso; timers reais mantêm React Query e user-event funcionando.

@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 
 export const Loading = () => (
@@ -84,5 +84,30 @@ export function Modal({
       </header>
       {children}
     </dialog>
+  )
+}
+
+/** Botão compacto: o rótulo vira nome acessível e dica ao passar o mouse. */
+export function IconButton({
+  label,
+  icon: Icon,
+  onClick,
+  danger = false,
+}: {
+  label: string
+  icon: LucideIcon
+  onClick: () => void
+  danger?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      className={danger ? 'icon danger' : 'icon'}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+    >
+      <Icon size={16} aria-hidden="true" />
+    </button>
   )
 }

@@ -100,7 +100,7 @@ export function DashboardPage() {
         <Loading />
       ) : (
         <>
-          <div className="grid">
+          <div className="grid stats">
             <Stat
               label="Saldo atual"
               value={summary.data.total_balance}

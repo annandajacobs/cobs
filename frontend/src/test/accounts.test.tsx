@@ -37,8 +37,8 @@ describe('contas', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Nova conta' }))
     await user.type(dialog.getByLabelText('Nome'), 'Carteira')
     await user.selectOptions(dialog.getByLabelText('Tipo'), 'Dinheiro físico')
-    await user.clear(dialog.getByLabelText(/saldo inicial/i))
-    await user.type(dialog.getByLabelText(/saldo inicial/i), '250.5')
+    await user.clear(dialog.getByLabelText(/saldo atual/i))
+    await user.type(dialog.getByLabelText(/saldo atual/i), '250.5')
     await user.click(dialog.getByRole('button', { name: 'Salvar' }))
 
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -46,7 +46,7 @@ describe('contas', () => {
       name: 'Carteira',
       type: 'cash',
       institution: '',
-      initial_balance: '250.5',
+      current_balance: '250.5',
       credit_limit: null,
       closing_day: null,
       due_day: null,
@@ -61,8 +61,8 @@ describe('contas', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Nova conta' }))
     const dialog = within(screen.getByRole('dialog'))
-    await user.clear(dialog.getByLabelText(/saldo inicial/i))
-    await user.type(dialog.getByLabelText(/saldo inicial/i), '1.234')
+    await user.clear(dialog.getByLabelText(/saldo atual/i))
+    await user.type(dialog.getByLabelText(/saldo atual/i), '1.234')
     await user.click(dialog.getByRole('button', { name: 'Salvar' }))
 
     expect(await dialog.findByText('Informe o nome.')).toBeInTheDocument()
@@ -99,7 +99,7 @@ describe('contas', () => {
       'POST /accounts/': {
         status: 400,
         data: {
-          initial_balance: ['Certifique-se de que não haja mais de 14 dígitos.'],
+          current_balance: ['Certifique-se de que não haja mais de 14 dígitos.'],
         },
       },
     })
@@ -111,7 +111,7 @@ describe('contas', () => {
     await user.click(dialog.getByRole('button', { name: 'Salvar' }))
 
     const error = await dialog.findByText(/mais de 14 dígitos/)
-    expect(error.closest('.field')).toContainElement(dialog.getByLabelText(/saldo inicial/i))
+    expect(error.closest('.field')).toContainElement(dialog.getByLabelText(/saldo atual/i))
   })
 
   it('edita uma conta a partir dos dados atuais', async () => {
@@ -133,10 +133,33 @@ describe('contas', () => {
     await user.click(dialog.getByRole('button', { name: 'Salvar' }))
 
     await vi.waitFor(() => expect(api.find('PATCH', '/accounts/1/')).toHaveLength(1))
-    expect(api.find('PATCH', '/accounts/1/')[0].data).toMatchObject({
-      name: 'Conta principal',
-      is_active: false,
+    const sent = api.find('PATCH', '/accounts/1/')[0].data
+    expect(sent).toMatchObject({ name: 'Conta principal', is_active: false })
+    // Saldo intocado não é reenviado.
+    expect(sent).not.toHaveProperty('current_balance')
+  })
+
+  it('mostra o saldo atual, com extratos, e envia o novo valor ao corrigir', async () => {
+    const api = mockApi({
+      ...loggedInRoutes(),
+      'PATCH /accounts/1/': { data: accounts[0] },
     })
+    const { user } = renderApp('/contas')
+
+    await screen.findByRole('heading', { name: 'Corrente' })
+    await user.click(card('Corrente').getByRole('button', { name: 'Editar' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar conta' }))
+    const balance = dialog.getByLabelText(/saldo atual/i)
+    expect(balance).toHaveValue(4079.65)
+    expect(dialog.getByText(/sem criar movimentação/)).toBeInTheDocument()
+
+    await user.clear(balance)
+    await user.type(balance, '4100')
+    await user.click(dialog.getByRole('button', { name: 'Salvar' }))
+
+    await vi.waitFor(() => expect(api.find('PATCH', '/accounts/1/')).toHaveLength(1))
+    expect(api.find('PATCH', '/accounts/1/')[0].data).toMatchObject({ current_balance: '4100' })
+    expect(api.find('PATCH', '/accounts/1/')[0].data).not.toHaveProperty('initial_balance')
   })
 
   it('só exclui após confirmação e mostra o motivo de recusa', async () => {
@@ -188,64 +211,21 @@ describe('reservas de metas nas contas', () => {
     const checking = within(screen.getByRole('heading', { name: 'Corrente' }).closest('li')!)
     expect(checking.queryByText(/Reservado para metas/)).toBeNull()
   })
-  it('mostra o limite do cartão em vez do saldo e leva às faturas', async () => {
+  it('não mistura cartões com as contas e indica onde ficam', async () => {
     mockApi({
       ...loggedInRoutes(),
       'GET /accounts/': { data: [...accounts, visa] },
     })
-    renderApp('/contas')
-
-    await screen.findByRole('heading', { name: 'Visa' })
-    expect(card('Visa').getByText(/Cartão de crédito · Banco A/)).toBeInTheDocument()
-    expect(card('Visa').getByText(/R\$\s550,00/)).toBeInTheDocument()
-    expect(card('Visa').getByText(/Limite disponível de R\$\s1\.000,00/)).toBeInTheDocument()
-    expect(card('Visa').getByRole('meter')).toHaveAttribute('aria-valuenow', '45')
-    expect(card('Visa').getByText(/Fecha dia 25 · Vence dia 5/)).toBeInTheDocument()
-    expect(card('Visa').queryByText(/Previsto/)).not.toBeInTheDocument()
-    expect(card('Visa').getByRole('link', { name: 'Ver faturas' })).toHaveAttribute(
-      'href',
-      '/contas/4/faturas',
-    )
-  })
-
-  it('cadastra um cartão com limite, fechamento e vencimento', async () => {
-    const api = mockApi({
-      ...loggedInRoutes(),
-      'POST /accounts/': { status: 201 },
-    })
     const { user } = renderApp('/contas')
 
-    await user.click(await screen.findByRole('button', { name: 'Nova conta' }))
-    const dialog = within(screen.getByRole('dialog', { name: 'Nova conta' }))
-    await user.type(dialog.getByLabelText('Nome'), 'Nubank')
-    await user.selectOptions(dialog.getByLabelText('Tipo'), 'Cartão de crédito')
-    expect(dialog.queryByLabelText(/saldo inicial/i)).not.toBeInTheDocument()
+    await screen.findByRole('heading', { name: 'Corrente' })
+    expect(screen.queryByRole('heading', { name: 'Visa' })).not.toBeInTheDocument()
+    expect(
+      within(screen.getByRole('main')).getByRole('link', { name: 'Cartões' }),
+    ).toBeInTheDocument()
 
-    // Sem limite e dias, o formulário não envia.
-    await user.click(dialog.getByRole('button', { name: 'Salvar' }))
-    expect(await dialog.findByText('Informe o limite.')).toBeInTheDocument()
-    expect(api.find('POST', '/accounts/')).toHaveLength(0)
-
-    await user.type(dialog.getByLabelText('Limite (R$)'), '2500')
-    await user.type(dialog.getByLabelText('Dia de fechamento'), '29')
-    await user.type(dialog.getByLabelText('Dia de vencimento'), '10')
-    await user.click(dialog.getByRole('button', { name: 'Salvar' }))
-    expect(await dialog.findByText('Use um dia de 1 a 28.')).toBeInTheDocument()
-
-    await user.clear(dialog.getByLabelText('Dia de fechamento'))
-    await user.type(dialog.getByLabelText('Dia de fechamento'), '20')
-    await user.click(dialog.getByRole('button', { name: 'Salvar' }))
-
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(api.find('POST', '/accounts/')[0].data).toEqual({
-      name: 'Nubank',
-      type: 'credit_card',
-      institution: '',
-      initial_balance: '0.00',
-      credit_limit: '2500',
-      closing_day: 20,
-      due_day: 10,
-      is_active: true,
-    })
+    await user.click(screen.getByRole('button', { name: 'Nova conta' }))
+    const type = within(screen.getByRole('dialog', { name: 'Nova conta' })).getByLabelText('Tipo')
+    expect(within(type).queryByRole('option', { name: 'Cartão de crédito' })).toBeNull()
   })
 })

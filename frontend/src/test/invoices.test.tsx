@@ -16,7 +16,7 @@ const invoice = (title: string) =>
 describe('faturas do cartão', () => {
   it('lista as faturas com situação, datas e valores', async () => {
     mockApi(routes())
-    renderApp('/contas/4/faturas')
+    renderApp('/cartoes/4/faturas')
 
     await screen.findByRole('heading', { name: 'Fatura de abr/26' })
     expect(screen.getByRole('heading', { name: /Faturas: Visa/ })).toBeInTheDocument()
@@ -53,7 +53,7 @@ describe('faturas do cartão', () => {
         },
       },
     })
-    const { user } = renderApp('/contas/4/faturas')
+    const { user } = renderApp('/cartoes/4/faturas')
 
     await screen.findByRole('heading', { name: 'Fatura de mar/26' })
     await user.click(invoice('Fatura de mar/26').getByRole('button', { name: 'Ver compras' }))
@@ -67,7 +67,7 @@ describe('faturas do cartão', () => {
       ...routes(),
       'POST /accounts/4/invoices/2026-03/pay/': { status: 201 },
     })
-    const { user } = renderApp('/contas/4/faturas')
+    const { user } = renderApp('/cartoes/4/faturas')
 
     await screen.findByRole('heading', { name: 'Fatura de mar/26' })
     await user.click(invoice('Fatura de mar/26').getByRole('button', { name: 'Pagar fatura' }))
@@ -99,7 +99,7 @@ describe('faturas do cartão', () => {
         data: ['Esta fatura não tem valor a pagar.'],
       },
     })
-    const { user } = renderApp('/contas/4/faturas')
+    const { user } = renderApp('/cartoes/4/faturas')
 
     await screen.findByRole('heading', { name: 'Fatura de mar/26' })
     await user.click(invoice('Fatura de mar/26').getByRole('button', { name: 'Pagar fatura' }))

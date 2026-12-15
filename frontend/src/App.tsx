@@ -38,6 +38,10 @@ const AssistantPage = lazy(() =>
   import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })),
 )
 
+const CardsPage = lazy(() =>
+  import('./pages/CardsPage').then((m) => ({ default: m.CardsPage })),
+)
+
 const deferred = (page: ReactNode) => <Suspense fallback={<Loading />}>{page}</Suspense>
 
 function App() {
@@ -60,6 +64,9 @@ function App() {
         <Route path="movimentacoes" element={<TransactionsPage />} />
         <Route path="movimentacoes/importar" element={deferred(<ImportPage />)} />
         <Route path="contas" element={<AccountsPage />} />
+        <Route path="cartoes" element={deferred(<CardsPage />)} />
+        <Route path="cartoes/:id/faturas" element={deferred(<InvoicesPage />)} />
+        {/* Endereço antigo das faturas, mantido para links salvos. */}
         <Route path="contas/:id/faturas" element={deferred(<InvoicesPage />)} />
         <Route path="categorias" element={<CategoriesPage />} />
         <Route path="orcamentos" element={deferred(<BudgetsPage />)} />

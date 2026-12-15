@@ -127,7 +127,9 @@ export function InvoicesPage() {
     <>
       <header className="page-header">
         <h1>Faturas{card && `: ${card.name}`}</h1>
-        <Link to="/contas">Voltar às contas</Link>
+        <Link className="button" to="/cartoes">
+          Voltar aos cartões
+        </Link>
       </header>
 
       {card?.available_limit != null && (
