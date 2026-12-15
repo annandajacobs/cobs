@@ -72,3 +72,68 @@ class AccountAPITests(FinanceTestCase):
         self.transaction("expense", "0.10")
         self.transaction("expense", "0.20")
         self.assertEqual(Decimal(self.balances()["Corrente"][0]), Decimal("999.70"))
+
+
+class BalanceAdjustmentTests(FinanceTestCase):
+    url = reverse("account-list-create")
+
+    def patch(self, account, data):
+        return self.client.patch(reverse("account-detail", args=[account.pk]), data)
+
+    def test_sets_the_current_balance_without_creating_transactions(self):
+        self.transaction("income", "500.00")
+        self.transaction("expense", "200.00")
+        self.transaction("expense", "50.00", status="pending")
+        before = self.client.get(reverse("dashboard-summary"), {"month": "2026-03"})
+
+        response = self.patch(self.checking, {"current_balance": "1234.56"})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["current_balance"], "1234.56")
+        # A pendente continua de fora do atual e dentro do previsto.
+        self.assertEqual(response.data["projected_balance"], "1184.56")
+        self.checking.refresh_from_db()
+        self.assertEqual(self.checking.initial_balance, Decimal("934.56"))
+        self.assertEqual(self.checking.transactions.count(), 3)
+        after = self.client.get(reverse("dashboard-summary"), {"month": "2026-03"})
+        for field in ("income", "expense", "net"):
+            self.assertEqual(after.data[field], before.data[field])
+
+    def test_can_go_negative_and_ignores_unchanged_fields(self):
+        response = self.patch(
+            self.checking, {"name": "Conta principal", "current_balance": "-10.00"}
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            (response.data["name"], response.data["current_balance"]),
+            ("Conta principal", "-10.00"),
+        )
+
+    def test_new_account_starts_with_the_current_balance(self):
+        response = self.client.post(
+            self.url, {"name": "Carteira", "type": "cash", "current_balance": "80.00"}
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["initial_balance"], "80.00")
+        self.assertEqual(response.data["current_balance"], "80.00")
+
+    def test_rejects_both_balances_or_cards(self):
+        card = Account.objects.create(
+            user=self.user,
+            name="Visa",
+            type=Account.Type.CREDIT_CARD,
+            credit_limit="1000.00",
+            closing_day=10,
+            due_day=20,
+        )
+        cases = [
+            (self.checking, {"current_balance": "1", "initial_balance": "2"}),
+            (card, {"current_balance": "100.00"}),
+        ]
+        for account, data in cases:
+            with self.subTest(data=data):
+                response = self.patch(account, data)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("current_balance", response.data)
+        self.checking.refresh_from_db()
+        self.assertEqual(self.checking.initial_balance, Decimal("1000.00"))

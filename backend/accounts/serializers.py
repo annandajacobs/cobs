@@ -9,8 +9,9 @@ from .models import Account
 
 
 class AccountSerializer(serializers.ModelSerializer):
+    # Na escrita, é o saldo desejado: a conta é ajustada para chegar a ele.
     current_balance = serializers.DecimalField(
-        max_digits=16, decimal_places=2, read_only=True
+        max_digits=14, decimal_places=2, required=False
     )
     projected_balance = serializers.DecimalField(
         max_digits=16, decimal_places=2, read_only=True
